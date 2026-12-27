@@ -22,7 +22,8 @@ window.fetch=async (url,opt={})=>{
  if(p==='/auth/demo'){let account=x.account==='worker'?'worker:'+x.staff_id:x.account;check(d.profiles[account]||(/^worker:\d+$/.test(account)&&staff(+x.staff_id)),'未知示範帳號');res={token:account}}
  else {check(me,'請選擇示範帳號');
  if(!post){
- if(p==='/enterprise')res=window.VenueEnterprise.get(d,me,b);
+ if(p==='/twinflow')res=window.VenueTwinFlow.get(d,me,b);
+ else if(p==='/enterprise')res=window.VenueEnterprise.get(d,me,b);
  else if(p==='/floorplan')res=window.VenueFacility.get(d,me,b);
  else if(['/benefits','/services','/identity','/planning','/access'].includes(p))res=window.VenueNext.get(d,me,b,p);
  else if(p==='/workflow')res=window.VenueNext.attachWorkflow(d,me,b,window.VenueOps.workflow(d,me,b));
@@ -50,7 +51,8 @@ window.fetch=async (url,opt={})=>{
  else throw Error('此查詢未納入線上展示');
  }else{
  let before=window.VenueOps.snapshot(d);let k=opt.headers?.['Idempotency-Key'];if(k&&d.keys[k])return new Response(JSON.stringify(d.keys[k]),{status:200});
- if(parts[0]==='enterprise')res=window.VenueEnterprise.post(d,me,b,parts,x,log,newId);
+ if(parts[0]==='twinflow')res=window.VenueTwinFlow.post(d,me,b,parts,x,log,newId);
+ else if(parts[0]==='enterprise')res=window.VenueEnterprise.post(d,me,b,parts,x,log,newId);
  else if(['benefits','services','identity','planning','access'].includes(parts[0]))res=window.VenueNext.post(d,me,b,parts,x);
  else if(parts[0]==='payroll'){res=window.VenueOps.payrollPost(d,me,b,x,parts,check,log,newId,now)}
  else if(p==='/members/me/leaderboard'){role('member');me.member.leaderboard_opt_in=+x.opt_in;log(b,'privacy.changed','members',me.member_id)}

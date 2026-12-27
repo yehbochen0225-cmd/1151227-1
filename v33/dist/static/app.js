@@ -28,6 +28,7 @@ const field=(label,el)=>'<label class="field">'+label+el+'</label>';
 const methodSelect='<select id="method"><option value="sandbox_card">模擬信用卡</option><option value="sandbox_bank">模擬網銀轉帳</option><option value="sandbox_mobile">模擬行動支付</option><option value="sandbox_cash">模擬現金</option></select>';
 async function render(){if(loading)return;let theme=page==='seasonal'&&seasonChoice?seasonChoice:VenueNext.seasonInfo().at(-1);let campaign=VenueNext.seasons.find(s=>s.id===theme);$('seasonShortcut').textContent=campaign?.name||'四季活動';if(document.body)document.body.dataset.season=theme;loading=true;let currentPage=page,currentBranch=branch,currentAccount=account;try{
 $('title').textContent=menus[me.role].find(x=>x[0]===page)?.[1]||'營運總覽';let html='';
+if(page==='twinflow'||page.startsWith('flowR'))html=await twinFlowPage();
 if(page.startsWith('jobR')||enterpriseCenterPages.some(v=>v[0]===page))html=await enterprisePage();
 if(page==='services')html=await servicesPage()
 if(page==='outing')html=await servicesPage(true)
@@ -96,5 +97,5 @@ setInterval(async()=>{
  badge.innerHTML='<i></i>'+(dirty?'編輯中':'三端同步')
  }catch(e){badge.textContent='同步中斷，請重新登入'}
 },2500)
-roleSetup();upgradeMenus();expandExperience();enterpriseSetup()
+roleSetup();upgradeMenus();expandExperience();enterpriseSetup();twinFlowSetup()
 login('member')

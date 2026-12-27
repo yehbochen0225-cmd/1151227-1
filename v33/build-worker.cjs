@@ -5,7 +5,7 @@ for(let n of fs.readdirSync(path.join(dir,'static')))if(n!=='demo.js')assets['/s
 const old=src('demo');
 let begin=old.indexOf('window.fetch=async (url,opt={})=>{'),end=old.lastIndexOf('\n};');
 let code=old.slice(begin,end+3).replace('window.fetch=async (url,opt={})=>{','async function dispatch(state,url,opt={},onSave){').replace("if(!String(url).startsWith('/api/v1'))return native(url,opt);","").replace('window.VenueFacility.init(window.VenueNext.init(window.VenueOps.init(load())))','window.VenueFacility.init(window.VenueNext.init(window.VenueOps.init(state)))').replace('save=()=>localStorage.setItem(KEY,JSON.stringify(d))','save=()=>onSave(d)');
-let worker=`const window={};\n${['seed','roster','operations','next','facilities','enterprise'].map(src).join('\n')}\nconst seed=window.VENUE_SEED, clone=x=>JSON.parse(JSON.stringify(x)), now=()=>new Date().toISOString(), sum=(a,k)=>a.reduce((s,x)=>s+(x[k]||0),0);\nfunction check(x,msg){if(!x)throw Error(msg)}\n${code}\nconst ASSETS=${JSON.stringify(assets)};\n`;
+let worker=`const window={};\n${['seed','roster','operations','next','facilities','enterprise','twinflow'].map(src).join('\n')}\nconst seed=window.VENUE_SEED, clone=x=>JSON.parse(JSON.stringify(x)), now=()=>new Date().toISOString(), sum=(a,k)=>a.reduce((s,x)=>s+(x[k]||0),0);\nfunction check(x,msg){if(!x)throw Error(msg)}\n${code}\nconst ASSETS=${JSON.stringify(assets)};\n`;
 worker+=`
 function json(x,status=200){return new Response(JSON.stringify(x),{status,headers:{"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store"}})}
 function initial(){return window.VenueFacility.init(window.VenueNext.init(window.VenueOps.init({...clone(seed),revision:0,seq:1000,keys:{},votes:{}})))}
