@@ -20,12 +20,25 @@ function eSalary(){let x=Number($('eBase').value),y=Number($('eYears').value),r=
 function eCareer(){let track=$('eTrack').value,reason=prompt('發展目標（示範）','提升職能及跨部門協作');if(reason)mutate('/enterprise/career',{track,reason})}
 function eTask(code){erReason('task','已完成工作清單與交接')} // specific code passed below
 function eTaskSubmit(code){let reason=prompt('工作交接／完成確認（示範）','已完成工作清單及安全交接');if(reason)mutate('/enterprise/task',{code,reason})}
+function roleReportPreview(){const p=Number($('rpPlan').value),d=Number($('rpDone').value);$('rpRate').textContent=p>0&&d>=0&&d<=p&&$('rpDone').value!==''?(100*d/p).toFixed(1)+'%':'—'}
+function submitRoleReport(code){mutate('/enterprise/role-report',{code,planned:Number($('rpPlan').value),done:Number($('rpDone').value),checks:[0,1,2].map(i=>$('rpCheck'+i).checked),reason:$('rpReason').value})}
 async function enterprisePage(){
  let d=await get('/enterprise'),r=d.roles.find(r=>'job'+r.code===page),manager=['admin','reviewer'].includes(me.role),admin=me.role==='admin',reviewer=me.role==='reviewer';
  const badge='<div class="ent-banner"><div class="ent-kicker">VENUEOS / ENTERPRISE 3.3</div><h2>'+esc(r?r.name:enterpriseCenterPages.find(x=>x[0]===page)?.[1]||'企業工作區')+'</h2><p>'+esc(branchName(branch))+' · 示範資料，無真實金流或生物辨識採集</p></div>';
  if(r){
-   let own=d.own===r.code,task=d.tasks.filter(t=>t.code===r.code);
-   return badge+'<div class="cards">'+metric('崗位區域',r.zone)+metric('量化目標',r.target+'%',r.metric)+metric('已回報工作',task.length+' 筆')+'</div>'+card('職務責任與操作','<p>'+esc(r.task)+'</p><div class="actions">'+eroute(r.route,'進入原業務工作台')+eroute('identity','人臉／指紋模擬與上下班')+eroute('access','崗位門禁與授權')+eroute('history','交易與收入明細')+eroute('hcm','人才與職涯')+(own?btn('回報每日工作完成',"eTaskSubmit('"+r.code+"')",'primary'):'<span class="pill warn">職務瀏覽 · 非本人不得提交</span>')+'</div><p>本人完成驗證、在館上工後才可提交每日清單。各區管制仍按原有門禁權限辦理。</p>')+card('工作紀錄',table(['編號','員工','工作','回報','時間'],task.map(t=>[t.id,t.staff,esc(t.task),esc(t.reason),local(t.at)])))
+   const own=d.own===r.code,task=d.tasks.filter(t=>t.code===r.code),reports=d.roleReports.filter(t=>t.code===r.code),o=r.ops;
+   const plan=reports.reduce((n,t)=>n+t.planned,0),done=reports.reduce((n,t)=>n+t.done,0),rate=plan?done*100/plan:null,quality=reports.length?reports.reduce((n,t)=>n+t.checks.filter(Boolean).length,0)/(reports.length*3)*100:null;
+   const today=new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Taipei'}),submitted=reports.some(t=>t.date===today);
+   const routes={services:'服務與派工',booking:'預約／訂金',workflow:'交接與流程',twin:'設備與場館',risk:'異常與風控',shifts:'班表與人力',tiers:'會員權益',history:'透明交易明細',maintenance:'修繕工單',live:'直播工作區',ranking:'三方排行榜',access:'地域門禁',identity:'模擬身分及出勤',outing:'外出安全流程',expense:'支出與憑證',support:'跨館支援',planning:'營運規劃',ledger:'分帳與對帳',hcm:'人資與職涯',payroll:'薪酬管理',finance:'資金明細'};
+   const linkList=[...new Set([...o.routes,r.route,'identity','access','hcm'])].map(p=>eroute(p,routes[p]||'原業務')).join('');
+   let html=badge+'<div class="cards">'+metric('崗位區域',r.zone)+metric(r.metric,rate===null?'—':rate.toFixed(1)+'%', '目標 ≥ '+r.target+'% · '+(rate===null?'尚無回報':rate>=r.target?'達標':'待改善'))+metric(o.done,done+' / '+plan,o.unit+' · 累計回報')+metric('品質檢核完成',quality===null?'—':quality.toFixed(1)+'%',reports.length+' 筆工作日報')+'</div>';
+   html+=card('專屬業務及崗位操作','<p>'+esc(r.task)+'；依職務區域與既有授權辦理。</p><div class="actions">'+linkList+'</div>');
+   const steps='<div class="role-steps">'+o.checks.map((v,i)=>'<div class="role-step"><strong>'+esc(v)+'</strong>'+(own&&!submitted?'<label><input type="checkbox" id="rpCheck'+i+'"> 已完成</label>':'')+'</div>').join('')+'</div>';
+   if(own&&!submitted)html+=card('每日工作回報 · '+esc(today),'<form data-code="'+r.code+'" onsubmit="event.preventDefault();submitRoleReport(this.dataset.code)"><div class="form-grid">'+field(o.planned,'<input id="rpPlan" type="number" min="1" max="10000" step="1" required oninput="roleReportPreview()">')+field(o.done,'<input id="rpDone" type="number" min="0" max="10000" step="1" required oninput="roleReportPreview()">')+'</div><p>本次預估達成率：<strong id="rpRate">—</strong> ／ 目標 '+r.target+'%</p>'+steps+field('交接／異常備註（僅示範資料）','<textarea id="rpReason" required minlength="2" maxlength="150" placeholder="說明品質、未完成原因或交接事項"></textarea>')+'<button type="submit" class="primary">提交工作日報</button></form><p class="muted">需先模擬驗證及上工；當日僅能提交一次。未達目標不會自動扣薪或解僱。</p>');
+   else html+=card('專屬品質與交接標準',steps+'<p class="muted">'+(own?'今日已回報；可查閱下方歷史。':manager?'管理及覆核端可查看同館日報，不可代員工填寫。':'其他職務唯讀；僅可回報本人職務。')+'</p>');
+   html+=card('量化日報 · '+(manager?'同館本職務':'本人')+'歷史',table(['日報編號','日期','員工編號',o.planned,o.done,'達成率','檢核','交接說明'],reports.map(t=>[t.id,esc(t.date),t.staff,t.planned,t.done,(100*t.done/t.planned).toFixed(1)+'%',t.checks.filter(Boolean).length+'/3',esc(t.reason)]))+'<p class="muted">達成率＝完成數 ÷ 計畫數；累計按工作量加權。此資料為員工自行回報，並非獨立驗收或自動評分。</p>');
+   if(task.length)html+=card('既有工作交接紀錄',table(['編號','員工','工作','回報','時間'],task.map(t=>[t.id,t.staff,esc(t.task),esc(t.reason),local(t.at)])));
+   return html;
  }
  if(page==='hcm'){
    let own=d.staff[0],opts=d.staff.map(s=>'<option value="'+s.id+'">'+esc(s.name+' · '+s.code)+'</option>').join(''),rOpts=d.roles.map(r=>'<option value="'+r.code+'">'+esc(r.name)+'</option>').join('');
