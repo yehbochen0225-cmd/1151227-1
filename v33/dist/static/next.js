@@ -71,7 +71,7 @@ let now=()=>new Date().toISOString(),date=()=>new Date().toLocaleDateString('sv-
 function init(d){
  if(!d.next){d.next={services:[],upgrades:[],bio:{},attendance:{},participation:{},plan:{},events:[]};for(let [a,id] of seedMembers){let p=d.profiles[a]||{user_id:302+id,username:'member-'+String(id).padStart(4,'0'),role:'member',member_id:id,home_branch_id:1,staff_id:null,current_branch_id:null,member:{member_id:id,user_id:302+id,home_branch_id:1,display_name:'會員 M'+String(id).padStart(4,'0'),leaderboard_opt_in:0,status:'active'}};p.member.tier_id=id;p.member.tier_name=tiers[id-1].tier_name;p.member.advance_days=tiers[id-1].advance_days;p.member.points=tiers[id-1].points;d.profiles[a]=p}
  }
- d.next.access??=[];for(let br of Object.values(d.branches))for(let person of br.staff)bio(d,person.staff_id);if(!d.profiles.escort){d.profiles.escort={...d.profiles.staff,user_id:15,username:'staff-013',staff_id:13,current_branch_id:1}}d.tiers=tiers;for(let p of Object.values(d.profiles))if(p.role==='member'){let t=tiers[p.member.tier_id-1]||tiers[0];Object.assign(p.member,{tier_name:t.tier_name,advance_days:t.advance_days})}
+ d.next.access??=[];d.next.contextInteractions??=[];for(let br of Object.values(d.branches))for(let person of br.staff)bio(d,person.staff_id);if(!d.profiles.escort){d.profiles.escort={...d.profiles.staff,user_id:15,username:'staff-013',staff_id:13,current_branch_id:1}}d.tiers=tiers;for(let p of Object.values(d.profiles))if(p.role==='member'){let t=tiers[p.member.tier_id-1]||tiers[0];Object.assign(p.member,{tier_name:t.tier_name,advance_days:t.advance_days})}
  return d;
 }
 const restrictedRoles={server_room:['R19','R22','R09','R07'],security:['R19','R14','R26'],admin:['R19','R20','R21','R22','R25'],kitchen:['R19','R24']};
@@ -120,7 +120,7 @@ function interactionSummary(orders,manager){
  return result;
 }
 function feedbackAction(d,me,q,act,x){
- const e=(from,to,why)=>event(d,me,q.branch_id,'service_interaction',q.id,from,to,why);
+ const e=(from,to,why)=>event(d,me,q.branch_id,q.kind?'context_interaction':'service_interaction',q.id,from,to,why);
  const note=String(x.note||'').trim();check(note.length<=150,'回饋最多150字（勿輸入真實個資）');
  if(act==='feedback'){
   role(me,'member','staff');check(closedService(q),'服務結束後才可提交回饋');q.feedback??={};check(!q.feedback[me.role],'本方回饋已提交');
@@ -137,6 +137,33 @@ function feedbackAction(d,me,q,act,x){
  else if(act==='review_improvement'||act==='return_improvement'){role(me,'reviewer');check(im.status==='review'&&im.handler!==me.user_id,'須由獨立覆核端處理');check(note.length>=2,'請填寫覆核說明');im.reviewNote=note;im.reviewer=me.user_id;im.status=act==='review_improvement'?'closed':'open';if(im.status==='open'){im.history??=[];im.history.push({status:'returned',action:im.action,proposal:im.proposal,reviewNote:note,updated_at:now()});im.action=null;im.proposal=null}im.updated_at=now();e('review',im.status,'獨立覆核')}
  else throw Error('未知互動動作');
  return {};
+}
+// Only verified booking assignments or explicitly accepted demo live interactions qualify.
+const contextPolicy=kind=>({...interactionPolicy,dimensions:kind==='booking'?{member:['預約需求符合','服務與交接清楚','互動尊重'],staff:['需求清楚','時間與流程配合','互動尊重']}:{member:['互動內容符合','互動說明清楚','尊重與安全'],staff:['互動需求清楚','互動尊重','安全合作']}});
+const contextEvent=(d,me,q,from,to,reason)=>event(d,me,q.branch_id,'context_interaction',q.id,from,to,reason);
+function newContext(d,me,kind,ref,b,mid,sid,status,title){
+ let old=d.next.contextInteractions.find(q=>q.kind===kind&&q.source_id===ref&&q.member_id===mid&&q.staff_id===sid&&q.branch_id===b);if(old)return old;
+ let q={id:++d.seq,kind,source_id:ref,branch_id:b,member_id:mid,staff_id:sid,status,title,created_at:now()};d.next.contextInteractions.unshift(q);contextEvent(d,me,q,'created',status,kind==='booking'?'完成指定員工預約':'會員自願申請模擬直播互動');return q;
+}
+function bookingContexts(d,me,b,rows){for(let q of rows)if(q.status==='completed'&&q.staff_id&&q.assignment_status==='accepted')newContext(d,me,'booking',q.booking_id,b,q.member_id,q.staff_id,'completed',q.room||q.booking_no)}
+function liveCloseContexts(d,me,session){for(let q of d.next.contextInteractions.filter(q=>q.kind==='live'&&q.source_id===session.id&&['requested','accepted'].includes(q.status))){let from=q.status;q.status=from==='accepted'&&session.status==='ended'?'completed':'cancelled';contextEvent(d,me,q,from,q.status,'直播場次結束或停止')}}
+function contextGet(d,me,b,kind){
+ check(['booking','live'].includes(kind),'互動來源無效');const manager=['admin','reviewer'].includes(me.role),p=contextPolicy(kind),all=d.next.contextInteractions.filter(q=>q.kind===kind&&q.branch_id===b&&memberOwned(me,q));
+ const rows=all.map(q=>{let {feedback,improvement,...base}=q;let tips=d.branches[b].tips.filter(t=>t.member_id===q.member_id&&t.staff_id===q.staff_id&&(kind==='booking'?t.booking_ref===q.source_id:t.session_id===q.source_id)).map(t=>({tx:t.gateway_tx_id,gross:t.gross_tip,employee:t.employee_minor,company:t.company_minor,status:t.status,net:t.status==='refunded'?0:t.gross_tip}));let timeline=d.next.events.filter(e=>e.type==='context_interaction'&&e.target_id===q.id&&!['member_submitted','staff_submitted','open','review','closed'].includes(e.to)).slice().reverse().map(e=>({stage:e.to,at:e.at}));if(kind==='live'&&me.role==='staff')delete base.member_id;return {...base,member_name:kind==='live'&&!manager?'會員互動 #'+q.id:memberProfile(d,q.member_id)?.member?.display_name||'示範會員',staff_name:isStaff(d,q.staff_id)?.display_name||'員工',interaction:{timeline,submitted:{member:!!feedback?.member,staff:!!feedback?.staff},feedback:manager?feedback||{}:{[me.role]:feedback?.[me.role]||null},improvement:improvement?manager?improvement:{status:improvement.status,updated_at:improvement.updated_at}:null,transactions:tips}}});
+ let closed=rows.filter(closedService),completed=rows.filter(q=>q.status==='completed'),summary={total:rows.length,completed:completed.length,closed:closed.length,dual:closed.filter(q=>q.interaction.submitted.member&&q.interaction.submitted.staff).length,member:closed.filter(q=>q.interaction.submitted.member).length,staff:closed.filter(q=>q.interaction.submitted.staff).length,open:rows.filter(q=>q.interaction.improvement&&q.interaction.improvement.status!=='closed').length,pending:rows.filter(q=>q.status==='requested').length};
+ if(manager){summary.quality=Object.fromEntries(['member','staff'].map(r=>{let f=completed.map(q=>q.interaction.feedback[r]).filter(x=>Array.isArray(x?.scores));return [r,{count:f.length,averages:p.dimensions[r].map((_,i)=>f.length?Math.round(f.reduce((n,x)=>n+x.scores[i],0)/f.length*100)/100:null)}]}));summary.issues=Object.entries(p.issues).filter(([k])=>k!=='none').map(([code,label])=>({label,count:rows.filter(q=>[q.interaction.feedback.member,q.interaction.feedback.staff].some(f=>f?.issue===code)).length}))}
+ return {rows,p,summary};
+}
+function contextPost(d,me,b,parts,x){
+ let id=+parts[1],act=parts[2];
+ if(parts.length===1){
+  if(x.kind==='booking'){role(me,'member','staff');let rows=d.branches[b].bookings.filter(q=>q.booking_id===x.source_id&&q.staff_id===x.staff_id&&q.status==='completed'&&q.assignment_status==='accepted'&&memberOwned(me,q));check(rows.length===1,'僅本人已完成且員工已同意的預約可回饋');bookingContexts(d,me,b,rows);return {}}
+  role(me,'member');check(x.kind==='live'&&x.ack===true,'請確認自願模擬互動');let session=d.live.sessions.find(s=>s.id===x.source_id&&s.branch_id===b&&s.status==='live');check(session,'僅開播中且本館場次可申請');check(!d.next.contextInteractions.some(q=>q.kind==='live'&&q.source_id===session.id&&q.member_id===me.member_id),'已申請本場次互動');newContext(d,me,'live',session.id,b,me.member_id,session.host_id,'requested',session.title);return {};
+ }
+ let q=d.next.contextInteractions.find(q=>q.id===id&&q.branch_id===b);check(q&&memberOwned(me,q),'互動案件不存在或無權操作');
+ if(act==='withdraw'){role(me,'member','staff');check(q.kind==='live'&&['requested','accepted'].includes(q.status),'此互動不可撤回');let from=q.status;q.status='cancelled';contextEvent(d,me,q,from,q.status,'本方自願撤回互動');return {}}
+ if(['accept','decline'].includes(act)){role(me,'staff');check(q.kind==='live'&&q.status==='requested'&&d.live.sessions.some(s=>s.id===q.source_id&&s.status==='live'),'非待確認直播互動');let from=q.status;q.status=act==='accept'?'accepted':'declined';contextEvent(d,me,q,from,q.status,act==='accept'?'主播同意示範互動':'主播自願婉拒');return {}}
+ return feedbackAction(d,me,q,act,x);
 }
 function get(d,me,b,p){
  const n=d.next,prof=me.member_id?memberProfile(d,me.member_id):null;
@@ -218,5 +245,5 @@ function attachWorkflow(d,me,b,res){
  for(let e of n.events.filter(e=>e.branch_id===b&&(scope||e.actor_id===me.user_id)))res.logs.unshift({type:e.type,id:e.target_id,from_status:e.from,to_status:e.to,actor_id:e.actor_id,actor_role:'示範',changed_at:e.at,reason:e.reason});
  return res;
 }
-return {init,get,post,tiers,catalog,status,rules,planning,attachWorkflow,privileges,seasons,seasonInfo,restrictedRoles};
+return {init,get,post,contextGet,contextPost,bookingContexts,liveCloseContexts,tiers,catalog,status,rules,planning,attachWorkflow,privileges,seasons,seasonInfo,restrictedRoles};
 })();

@@ -37,7 +37,7 @@ function contestBox(m){
  return `<section class="panel card"><div class="row-between"><h2>跨館對決 #${m.id}</h2><span>${statusTitle(m.status)}　${m.status==='active'?'<b data-deadline="'+m.deadline+'"></b>':''}</span></div><div class="grid2">${side}</div>${result}<div class="muted small">${m.voted?'已投票　':''}內容 40% · 免費互動 30% · 服務 20% · 合作 10%　每人一票，斗內不計分。</div></section>`
 }
 async function livePage(){
- let data=await api('/live/sessions');previousLive=JSON.stringify(data)
+ let [data,quality]=await Promise.all([api('/live/sessions'),get('/context-interactions?kind=live')]);previousLive=JSON.stringify([data,quality])
  let {sessions,studios,contests,host}=data, admin=me.role==='admin', html=''
  let taken=new Set(contests.flatMap(m=>m.entries.map(e=>e.session_id)))
  const candidates=sessions.filter(s=>s.status==='scheduled'&&!taken.has(s.id))
@@ -56,11 +56,12 @@ async function livePage(){
   
   if(mine&&['live','scheduled'].includes(s.status))actions+=control('結束','end')
   if(admin&&['pending','scheduled','live'].includes(s.status))actions+=control('停播','suspend')
+  if(me.role==='member'&&s.status==='live'&&!quality.rows.some(q=>q.source_id===s.id))actions+=btn('申請模擬互動',`requestLiveInteraction(${s.id},${s.branch_id})`,'primary');
   if(me.role==='member'&&s.status==='ended')actions+=btn('自願支持',`liveTip(${s.id},${s.host_id},${s.branch_id})`);
   actions+=btn('檢舉',`flagLive(${s.id})`)
   return [s.id,branchName(s.branch_id),esc(s.studio),esc(s.host_name),esc(s.title),statusTitle(s.status),actions]
  })
- return html+card('三館場次',table(['編號','分館','場地','主播藝名','節目','狀態','操作'],rows)+'<p class="muted small">線上展示僅模擬開播、投票、評分與公布；不開啟攝影機、不傳送影像。</p>')
+ return html+card('三館場次',table(['編號','分館','場地','主播藝名','節目','狀態','操作'],rows)+'<p class="muted small">線上展示僅模擬開播、投票、評分與公布；不開啟攝影機、不傳送影像。</p>')+contextPanel(quality,'live')
 }
 function applyLive(){livePost('sessions',{room_id:+$('studio').value,title:$('showName').value})}
 function invite(){livePost('contests',{left:+$('leftSide').value,right:+$('rightSide').value})}
