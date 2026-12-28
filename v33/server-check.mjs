@@ -66,6 +66,39 @@ try{
  assert.equal((await api('/enterprise?branch_id=2')).roleReports.length,0);
  assert.equal(JSON.parse(sqlite.prepare('SELECT payload FROM venue_state').get().payload).enterprise.roleReports[0].planned,10);
  console.log('V3.3.3 HTTP + SQLite daily role report persistence, duplicate, branch scope, member privacy passed');
+ // Consolidated payroll ledger and member/employee dispute workflow.
+ let month=new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Taipei'}).slice(0,7);
+ await login('worker',1);let base=(await api('/payroll?period='+month)).calendar;
+ assert.equal(base.days.length,365);assert.equal(new Set(base.days.map(t=>t.date)).size,365);
+ await login('member');let t1=(await api('/tips',{branch_id:1,staff_id:1,amount_minor:100000,receipt_mode:'company_collected',support_channel:'onsite',acknowledged:true})).transaction;
+ let t2=(await api('/tips',{branch_id:1,staff_id:1,amount_minor:50000,receipt_mode:'employee_direct',support_channel:'remote',acknowledged:true})).transaction;
+ let tip=(await api('/tips')).find(t=>t.gateway_tx_id===t1.gateway_tx_id),cas=(await api('/support-cases',{tip_id:tip.tip_id,category:'金額或分帳疑義',reason:'示範分帳核對'})).id;
+ await assert.rejects(api('/support-cases',{tip_id:tip.tip_id,category:'其他',reason:'重複案件'}),/進行中/);
+ await login('member2');assert.ok(!(await api('/support-cases')).cases.some(q=>q.id===cas));await assert.rejects(api('/support-cases',{tip_id:tip.tip_id,category:'其他',reason:'越權案件'}),/未授權/);
+ await login('worker',1);let c=(await api('/payroll?period='+month)).calendar;assert.equal(c.totals.custody-base.totals.custody,80000);assert.equal(c.totals.direct-base.totals.direct,50000);assert.equal(c.estimatedDue-base.estimatedDue,800);assert.equal(c.channels.find(q=>q.channel==='onsite').gross-base.channels.find(q=>q.channel==='onsite').gross,100000);
+ assert.equal((await api('/support-cases')).cases.find(q=>q.id===cas).reason,'已交由管理端處理');
+ await login('admin');await api('/support-cases/'+cas+'/propose',{reason:'已核對交易，建議另申請退款'});await assert.rejects(api('/support-cases/'+cas+'/close',{reason:'管理自審'}),/獨立覆核/);
+ await login('reviewer');await api('/support-cases/'+cas+'/close',{reason:'獨立覆核結案'});
+ await login('member');assert.equal((await api('/support-cases')).cases.find(q=>q.id===cas).status,'closed');
+ let mc=(await api('/payroll?period='+month)).calendar;assert.equal(mc.rows.length,0);assert.equal(mc.fixed,0);assert.ok(mc.days.every(q=>q.fixed===0));
+ await api('/refunds',{payment_id:t1.payment_id,reason:'示範退款'});await login('reviewer');let refund=(await api('/refunds')).find(q=>q.payment_id===t1.payment_id);await api('/refunds/'+refund.id+'/approve',{});
+ await login('worker',1);c=(await api('/payroll?period='+month)).calendar;assert.equal(c.totals.custody,base.totals.custody);assert.equal(c.totals.direct-base.totals.direct,50000);assert.ok(c.events.some(q=>q.parent===t1.gateway_tx_id&&q.kind==='退款'&&q.gross===-100000));
+ assert.equal(c.days.reduce((v,q)=>v+q.gross,0),c.months.reduce((v,q)=>v+q.gross,0));
+ console.log('V3.4 365 days, onsite/remote split, direct exclusion, three-party dispute scope, independent review and reverse refund HTTP + SQLite PASS');
+ // A refund from a previous period becomes a human-reviewed adjustment, never a fixed-pay deduction.
+ await login('member');let past=(await api('/tips',{branch_id:1,staff_id:1,amount_minor:100000,receipt_mode:'company_collected',support_channel:'remote',acknowledged:true})).transaction;
+ let st=JSON.parse(sqlite.prepare('SELECT payload FROM venue_state').get().payload),[yr,mo]=month.split('-').map(Number),prior=new Date(Date.UTC(yr,mo-2,15)).toISOString();
+ st.branches[1].tips.find(t=>t.payment_id===past.payment_id).created_at=prior;st.branches[1].payments.find(t=>t.payment_id===past.payment_id).created_at=prior;
+ sqlite.prepare('UPDATE venue_state SET payload=? WHERE id=1').run(JSON.stringify(st));
+ await login('worker',1);let beforeRefund=(await api('/payroll?period='+month)).calendar;
+ await login('member');await api('/refunds',{payment_id:past.payment_id,reason:'跨期退款示範'});await login('reviewer');let pr=(await api('/refunds')).find(q=>q.payment_id===past.payment_id);await api('/refunds/'+pr.id+'/approve',{});
+ await login('worker',1);let afterRefund=(await api('/payroll?period='+month)).calendar;assert.equal(afterRefund.estimatedDue,beforeRefund.estimatedDue);assert.equal(afterRefund.custodyAdjustment-beforeRefund.custodyAdjustment,-80000);
+ await login('admin');let payBatch=(await api('/payroll',{period:month})).id;await api('/payroll/'+payBatch+'/submit',{reason:'確認快照'});
+ await login('member');const rawBody=JSON.stringify({branch_id:1,staff_id:1,amount_minor:10000,receipt_mode:'company_collected',support_channel:'onsite',acknowledged:true}),h={'Authorization':'Bearer '+token,'Content-Type':'application/json','Idempotency-Key':'test-v34-retry'};
+ const requestTip=body=>fetch(origin+'/api/v1/tips',{method:'POST',headers:h,body});
+ let first=await requestTip(rawBody);assert.equal(first.status,200);let ftx=await first.json();let retry=await requestTip(rawBody);assert.equal(retry.status,200);assert.equal((await retry.json()).transaction.gateway_tx_id,ftx.transaction.gateway_tx_id);assert.ok(!(await requestTip(rawBody.replace('10000','20000'))).ok);
+ await login('reviewer');await assert.rejects(api('/payroll/'+payBatch+'/approve',{reason:'快照已變動'}),/快照已異動/);await api('/payroll/'+payBatch+'/reject',{reason:'退回重建試算'});
+ console.log('V3.4 cross-period refund isolation, request-key retry, changed snapshot guard PASS');
  // query actual stored SQLite state, not browser objects
  let row=sqlite.prepare('SELECT version,payload FROM venue_state').get();let state=JSON.parse(row.payload);assert.equal(state.next.services.find(q=>q.id===id).status,'completed');assert.equal(state.next.services.find(q=>q.id===cid).status,'completed');assert.equal(state.next.services.find(q=>q.id===oid).status,'cancelled');assert.equal(state.next.access[0].status,'closed');assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM venue_state_events WHERE target_id=? AND event_type='access'").get(pid).n,5);assert.ok(sqlite.prepare("SELECT COUNT(*) n FROM venue_state_events WHERE target_id=? AND event_type='service_orders'").get(id).n>=5);
  assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM venue_branch_records WHERE collection='assets'").get().n,240);

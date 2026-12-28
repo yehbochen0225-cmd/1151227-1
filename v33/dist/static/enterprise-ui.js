@@ -1,17 +1,10 @@
 'use strict';
 const E=VenueEnterprise;
 const enterpriseRolePages=E.roles.map(r=>['job'+r.code,r.name]);
-const enterpriseCenterPages=[['enterprise','企業營運總覽'],['interact','會員互動中心'],['hospitality','餐飲與吧台中心'],['siteops','場館設備與安全'],['hcm','人才資本中心'],['ledger','三方透明資金中心'],['management','營運管理中心'],['controlcenter','系統控制中心']];
 function enterpriseSetup(){
- for(const [p,n] of enterpriseCenterPages)navGroups[p]=n;
- for(const r of E.roles)navGroups['job'+r.code]=enterpriseCenterPages[r.center][1];
- for(let r of Object.keys(menus)){
-   menus[r].push(enterpriseCenterPages[0],enterpriseCenterPages[1],enterpriseCenterPages[5]);
-   if(r==='staff'||r==='admin'||r==='reviewer')menus[r].push(...enterpriseCenterPages.filter((_,i)=>![0,1,5].includes(i)),...enterpriseRolePages);
- }
+ for(let role of ['staff','admin','reviewer'])menus[role].push(['hcm','人才與職涯'],...enterpriseRolePages);
 }
-const eroute=(p,title)=>menus[me.role].some(v=>v[0]===p)?btn(title,"go('"+p+"')"):'';
-const eCard=(r)=>'<article class="ent-role"><span class="ent-code">'+r.code+'</span><h3>'+esc(r.name)+'</h3><p>'+esc(r.zone)+' · '+esc(r.task)+'</p><span class="ent-target">目標 '+esc(r.metric)+' ≥ '+r.target+'%</span>'+btn('開啟工作台',"go('job"+r.code+"')")+'</article>';
+const eroute=(p,title)=>{p=canonicalPage(p);return menus[me.role].some(v=>v[0]===p)?btn(title,"go('"+p+"')"):''};
 const erReason=(p,def)=>{const reason=prompt('請填寫示範理由（勿輸入真實個資）',def);if(reason)mutate('/enterprise/'+p,{reason})};
 function eInterview(id){let s=prompt('輸入面試評分 0–100','80');if(s!==null)mutate('/enterprise/candidate/'+id+'/interview',{score:Number(s)})}
 function eReview(){let staff=+$('eStaff').value,scores=E.criteria.map((_,i)=>Number($('eS'+i).value));mutate('/enterprise/review',{staff,scores})}
@@ -24,13 +17,13 @@ function roleReportPreview(){const p=Number($('rpPlan').value),d=Number($('rpDon
 function submitRoleReport(code){mutate('/enterprise/role-report',{code,planned:Number($('rpPlan').value),done:Number($('rpDone').value),checks:[0,1,2].map(i=>$('rpCheck'+i).checked),reason:$('rpReason').value})}
 async function enterprisePage(){
  let d=await get('/enterprise'),r=d.roles.find(r=>'job'+r.code===page),manager=['admin','reviewer'].includes(me.role),admin=me.role==='admin',reviewer=me.role==='reviewer';
- const badge='<div class="ent-banner"><div class="ent-kicker">VENUEOS / ENTERPRISE 3.3</div><h2>'+esc(r?r.name:enterpriseCenterPages.find(x=>x[0]===page)?.[1]||'企業工作區')+'</h2><p>'+esc(branchName(branch))+' · 示範資料，無真實金流或生物辨識採集</p></div>';
+ const badge='<div class="ent-banner"><div class="ent-kicker">VENUEOS / ENTERPRISE 3.4</div><h2>'+esc(r?r.name:'人才與職涯')+'</h2><p>'+esc(branchName(branch))+' · 示範資料，無真實金流或生物辨識採集</p></div>';
  if(r){
    const own=d.own===r.code,task=d.tasks.filter(t=>t.code===r.code),reports=d.roleReports.filter(t=>t.code===r.code),o=r.ops;
    const plan=reports.reduce((n,t)=>n+t.planned,0),done=reports.reduce((n,t)=>n+t.done,0),rate=plan?done*100/plan:null,quality=reports.length?reports.reduce((n,t)=>n+t.checks.filter(Boolean).length,0)/(reports.length*3)*100:null;
    const today=new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Taipei'}),submitted=reports.some(t=>t.date===today);
    const routes={services:'服務與派工',booking:'預約／訂金',workflow:'交接與流程',twin:'設備與場館',risk:'異常與風控',shifts:'班表與人力',tiers:'會員權益',history:'透明交易明細',maintenance:'修繕工單',live:'直播工作區',ranking:'三方排行榜',access:'地域門禁',identity:'模擬身分及出勤',outing:'外出安全流程',expense:'支出與憑證',support:'跨館支援',planning:'營運規劃',ledger:'分帳與對帳',hcm:'人資與職涯',payroll:'薪酬管理',finance:'資金明細'};
-   const linkList=[...new Set([...o.routes,r.route,'identity','access','hcm'])].map(p=>eroute(p,routes[p]||'原業務')).join('');
+   const linkList=[...new Set([...o.routes,r.route,'identity','access','hcm','payroll'].map(canonicalPage))].map(p=>eroute(p,routes[p]||'原業務')).join('');
    let html=badge+'<div class="cards">'+metric('崗位區域',r.zone)+metric(r.metric,rate===null?'—':rate.toFixed(1)+'%', '目標 ≥ '+r.target+'% · '+(rate===null?'尚無回報':rate>=r.target?'達標':'待改善'))+metric(o.done,done+' / '+plan,o.unit+' · 累計回報')+metric('品質檢核完成',quality===null?'—':quality.toFixed(1)+'%',reports.length+' 筆工作日報')+'</div>';
    html+=card('專屬業務及崗位操作','<p>'+esc(r.task)+'；依職務區域與既有授權辦理。</p><div class="actions">'+linkList+'</div>');
    const steps='<div class="role-steps">'+o.checks.map((v,i)=>'<div class="role-step"><strong>'+esc(v)+'</strong>'+(own&&!submitted?'<label><input type="checkbox" id="rpCheck'+i+'"> 已完成</label>':'')+'</div>').join('')+'</div>';
@@ -42,7 +35,7 @@ async function enterprisePage(){
  }
  if(page==='hcm'){
    let own=d.staff[0],opts=d.staff.map(s=>'<option value="'+s.id+'">'+esc(s.name+' · '+s.code)+'</option>').join(''),rOpts=d.roles.map(r=>'<option value="'+r.code+'">'+esc(r.name)+'</option>').join('');
-   let html=badge+'<div class="cards">'+metric('職務體系','26 類')+metric('職級制度','G1 – G8')+metric('職涯路徑','專業／管理')+metric('評鑑權重','100%')+'</div>';
+   let html=badge+(manager?card('職務管理與日報',field('選擇職務工作台','<select id="manageRole" onchange="go(&quot;job&quot;+this.value)"><option value="">選擇 26 類職務</option>'+rOpts+'</select>')):'')+'<div class="cards">'+metric('職務體系','26 類')+metric('職級制度','G1 – G8')+metric('職涯路徑','專業／管理')+metric('評鑑權重','100%')+'</div>';
    html+=card('年資加薪與職級試算','<div class="form-grid">'+field('基本月薪（NT$）','<input id="eBase" type="number" min="0" value="'+(own?.base||36000)+'" oninput="eSalary()">')+field('年資','<input id="eYears" type="number" min="0" max="40" value="'+(own?.years||3)+'" oninput="eSalary()">')+field('年度調薪率（%）','<input id="eRate" type="number" min="0" max="8" value="3" oninput="eSalary()">')+'</div><div class="ent-num" id="eNext">'+money(E.salary(own?.base||36000,own?.years||3,3))+'</div><p>提案試算，不等於已核准薪資。薪資、斗內、津貼分開記帳。</p>'+table(['職級','示範底薪起點','專業／管理路徑'],E.grades.map((g,i)=>['G'+(i+1),money(g),esc(['培訓／培訓','正式／正式','資深／資深','專家／組長','導師／值班主管','高級專家／部門經理','首席專家／館長','資深首席／總部主管'][i])]))+eroute('payroll','查看原薪酬管理'));
    if(admin)html+=card('招募人才 · 建立虛構職缺',field('招聘職務','<select id="eJob">'+rOpts+'</select>')+btn('新增示範候選人',"mutate('/enterprise/candidate',{code:$('eJob').value})",'primary'));
    if(manager)html+=card('人才招募流程',table(['候選人','職位','面試分數','狀態','操作'],d.candidates.map(t=>[esc(t.name),esc(d.roles.find(r=>r.code===t.code).name),t.score??'—',esc(t.status),admin&&t.status==='待面試'?btn('填寫面試分數','eInterview('+t.id+')'):reviewer&&t.status==='待覆核'?btn('建議任用',"erReason('candidate/"+t.id+"/approve','覆核面試及職能')")+btn('不予推薦',"erReason('candidate/"+t.id+"/reject','需補充職能證據')"):'—'])));
@@ -52,8 +45,5 @@ async function enterprisePage(){
    html+=card('職涯發展紀錄',table(['員工','軌道','申請原因','狀態','操作'],d.career.map(t=>[t.staff,esc(t.track),esc(t.reason),esc(t.status),reviewer&&t.status==='待覆核'?btn('列入候選',"erReason('career/"+t.id+"/approve','待人工確認職級與職缺')")+btn('待改善',"erReason('career/"+t.id+"/reject','建議補足技能')"):'—'])));
    return html;
  }
- if(page==='ledger'){let ts=await get('/tips'),ps=await get('/payments'),active=ts.filter(t=>t.status!=='refunded'),sum=(xs,k)=>xs.reduce((n,t)=>n+(t[k]||0),0);
- return badge+'<div class="cards">'+metric('授權原始支持金額',fmt(sum(active,'gross_tip')))+metric('員工歸屬',fmt(sum(active,'employee_minor')))+metric('公司歸屬',fmt(sum(active,'company_minor')))+metric('收退款淨額',fmt(sum(ps,'amount')),'含訂金支付與反向退款')+'</div>'+card('共同交易編號與分帳明細',table(['共同交易 ID','原額','員工','公司','狀態','資金用途'],ts.map(t=>[esc(t.gateway_tx_id),fmt(t.gross_tip),fmt(t.employee_minor),fmt(t.company_minor),pill(t.status),btn('查詳細分配','showAllocation('+t.tip_id+')')]))+eroute('history','完整交易及收退款')+eroute('finance','公司資金用途')+eroute('expense','支出憑證')+eroute('refund','退款覆核')+eroute('payroll','薪資保障'))}
- const i=enterpriseCenterPages.findIndex(x=>x[0]===page),routes={0:[['overview','原營運總覽'],['planning','三館損益'],['twin','數位孿生']],1:[['staff','選擇員工'],['booking','預約'],['services','服務派工'],['tip','自願支持'],['live','直播競賽'],['tiers','會員權益'],['outing','外出安全']],2:[['booking','吧台預約與訂金'],['twin','設備狀態']],3:[['twin','數位孿生'],['maintenance','維修驗收'],['access','門禁']],6:[['shifts','班表'],['support','跨館支援'],['planning','損益'],['workflow','流程稽核']],7:[['identity','人臉／指紋模擬'],['access','區域權限'],['risk','風險控管'],['auditDesign','系統設計核對']]};
- return badge+'<div class="cards">'+metric('工作職務','26 類')+metric('管理中心','8 個')+metric('營運場館','3 館')+metric('金流狀態','模擬')+'</div>'+card('業務入口','<div class="actions">'+(routes[i]||[]).map(([p,t])=>eroute(p,t)).join('')+'</div>')+(me.role!=='member'?'<div class="ent-grid">'+d.roles.filter(r=>i===0||r.center===i).map(eCard).join('')+'</div>':'');
+ return card('工作區','請由左側選擇業務。');
 }

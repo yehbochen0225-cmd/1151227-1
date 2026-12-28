@@ -1,5 +1,5 @@
 const fs=require('node:fs'),path=require('node:path'),dir=path.join(__dirname,'dist'),src=n=>fs.readFileSync(path.join(dir,'static',n+'.js'),'utf8');
-let html=fs.readFileSync(path.join(dir,'index.html'),'utf8').replace(/<script src="\/static\/demo\.js[^"]*"><\/script>/,'').replace('瀏覽器共用示範資料<br>非正式伺服器 API<br><button onclick="resetVenueDemo()">重設展示資料</button>','雲端 SQLite 相容資料庫<br>三端共用示範 API').replace('沿用 V3.2','V3.2').replace('此瀏覽器三端連動，非 Python／SQLite 正式後端','三端使用伺服器共用 SQLite 相容示範資料（非正式 Python 後端）').replace('瀏覽器內 API 模擬 / 三端共用資料','伺服器示範 API / SQLite 相容 D1 共用資料');
+let html=fs.readFileSync(path.join(dir,'index.html'),'utf8').replaceAll('"./static/','"/static/').replace('href="./"','href="/"').replace(/<script src="\/static\/demo\.js[^"]*"><\/script>/,'').replace('瀏覽器共用示範資料<br>非正式伺服器 API<br><button onclick="resetVenueDemo()">重設展示資料</button>','雲端 SQLite 相容資料庫<br>三端共用示範 API').replace('沿用 V3.2','V3.2').replace('三方共用模擬資料；','三方共用雲端 SQLite 相容模擬資料；').replace('瀏覽器內 API 模擬 / 三端共用資料','伺服器示範 API / SQLite 相容 D1 共用資料');
 let assets={'/':{body:html,type:'text/html; charset=utf-8'}};
 for(let n of fs.readdirSync(path.join(dir,'static')))if(n!=='demo.js')assets['/static/'+n]={body:fs.readFileSync(path.join(dir,'static',n),'utf8'),type:n.endsWith('.css')?'text/css; charset=utf-8':'application/javascript; charset=utf-8'};
 const old=src('demo');
