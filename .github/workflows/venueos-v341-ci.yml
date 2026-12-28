@@ -1,0 +1,48 @@
+name: VenueOS V3.4.1 Regression
+
+on:
+  push:
+    paths:
+      - 'v33/**'
+      - '.github/workflows/venueos-v341-ci.yml'
+  pull_request:
+    paths:
+      - 'v33/**'
+      - '.github/workflows/venueos-v341-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: venueos-v341-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: v33
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Record build identity
+        run: |
+          node --version
+          echo "Commit: ${GITHUB_SHA}"
+      - name: Build Worker
+        run: node build-worker.cjs
+      - name: Frontend regression
+        run: node test.cjs
+      - name: Enterprise regression
+        run: node enterprise-check.cjs
+      - name: Twinflow regression
+        run: node twinflow-check.cjs
+      - name: HTTP and SQLite regression
+        run: node server-check.mjs
