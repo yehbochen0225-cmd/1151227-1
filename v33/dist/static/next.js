@@ -207,7 +207,7 @@ function get(d,me,b,p){
  });let summaries={onsite:interactionSummary(orders.filter(q=>!q.offsite&&!q.season),manager),offsite:interactionSummary(orders.filter(q=>q.offsite&&!q.season),manager),seasonal:interactionSummary(orders.filter(q=>!!q.season),manager)};return {catalog,orders,privileges,seasons,activeSeasons:seasonInfo(),remaining:memberQuota(d,me),interactionPolicy,summaries}}
  if(p==='/identity'){role(me,'staff','admin','reviewer');if(me.role==='staff')return {bio:bio(d,me.staff_id),attendance:attendance(d,me.staff_id)};return {cases:Object.values(n.bio).filter(q=>isStaff(d,q.staff_id)?.current_branch_id===b),attendance:d.branches[b].staff.map(s=>attendance(d,s.staff_id))}}
  if(p==='/access'){role(me,'staff','admin','reviewer');let person=isStaff(d,me.staff_id),rooms=d.branches[b].rooms.filter(r=>restrictedRoles[r.room_type]).map(r=>({...r,eligible:me.role!=='staff'||person?.current_branch_id===b&&restrictedRoles[r.room_type].includes(person.code),authorizedRoles:restrictedRoles[r.room_type]}));return {eligible:me.role==='staff'&&rooms.some(r=>r.eligible),rooms,permits:n.access.filter(q=>q.branch_id===b&&(me.role!=='staff'||q.staff_id===me.staff_id)),bio:me.role==='staff'?bio(d,me.staff_id):null}}
- if(p==='/planning'){role(me,'admin','reviewer');return planning(d)}
+ if(p==='/planning'){role(me,'admin','reviewer');return {...planning(d),operational:operationalTwin(d,me)}}
 }
 function post(d,me,b,parts,x){const n=d.next,k=parts[0],id=+parts[1],act=parts[2],e=(type,i,from,to,why,bb=b)=>event(d,me,bb,type,i,from,to,why);
  if(k==='benefits'){
@@ -263,6 +263,47 @@ function post(d,me,b,parts,x){const n=d.next,k=parts[0],id=+parts[1],act=parts[2
  if(k==='planning'){role(me,'admin');let a=x.plan;check(a&&[1,2,3].every(i=>{let v=a[i];return v&&['activePct','tip','direct','company','overhead','demand','productive','employer'].every(k=>Number.isFinite(v[k])&&v[k]>=0)&&v.activePct<=100&&v.direct+v.company<=100&&v.productive>=1&&v.productive<=100&&v.employer<=100&&v.tip<=100000&&v.demand<=100000&&v.overhead<=100000000}),'情境參數不合法');n.plan=a;e('planning',0,'draft','saved','更新三館損益情境');return {}}
  throw Error('未知操作')
 }
+// One read-only snapshot: observed demo events, current work and facility state, never budget forecasts.
+function operationalTwin(d,me){
+ role(me,'admin','reviewer');
+ const stamp=new Date(),today=stamp.toLocaleDateString('sv-SE',{timeZone:'Asia/Taipei'}),month=today.slice(0,7),nowMs=+stamp,ledger=window.VenueOps.tipEvents(d),rows=[],signals=[];
+ const signal=(b,key,label,count,route)=>{if(count>0)signals.push({b,key,label,count,route})};
+ for(let b of [1,2,3]){
+  const r=d.branches[b],n=d.next,eng=engagement(d,me,b),live=d.live?.sessions||[],maintenance=r.maintenance.filter(q=>q.status!=='closed'),services=n.services.filter(q=>q.branch_id===b),contexts=n.contextInteractions.filter(q=>q.branch_id===b),activeServices=services.filter(q=>!closedService(q)),bookings=r.bookings.filter(q=>!['cancelled','completed'].includes(q.status)),unique=q=>new Set(q.map(x=>x.booking_id)).size;
+  const assetsBlocked=r.assets.filter(q=>['fault','repairing','inspection'].includes(q.status)),uncovered=assetsBlocked.filter(q=>!maintenance.some(m=>m.asset_id===q.id)).length;
+  const overdue=unique(bookings.filter(q=>q.status==='confirmed'&&Date.parse(q.start_at)<nowMs));
+  const roomCheck=unique(bookings.filter(q=>q.status==='confirmed'&&Date.parse(q.start_at)>=nowMs&&Date.parse(q.start_at)<=nowMs+86400000&&!r.rooms.some(v=>v.room_id===q.room_id&&v.status==='available')));
+  const moneyRows=ledger.filter(q=>q.branch===b&&q.date.slice(0,7)===month&&q.date<=today),money=moneyRows.reduce((a,q)=>{for(let k of ['gross','employee','company','direct','custody'])a[k]+=q[k];a[q.kind==='退款'?'refunds':'supports']++;return a},{gross:0,employee:0,company:0,direct:0,custody:0,refunds:0,supports:0});
+  const quality=[...services,...contexts].filter(q=>q.improvement&&q.improvement.status!=='closed'),caseCount=(d.tipCases||[]).filter(q=>q.branch===b&&q.status!=='closed').length;
+  const support=r.support.filter(q=>['requested','accepted'].includes(q.status)).length;
+  rows.push({b,headcount:eng.load.headcount,completed90:eng.summary.completed,activeMembers90:eng.summary.activeMembers,repeatMembers90:eng.summary.repeatMembers,unknownDates:eng.summary.unknownDates,bookings:unique(bookings),serviceOrders:activeServices.length,liveRequests:contexts.filter(q=>q.kind==='live'&&['requested','accepted'].includes(q.status)).length,liveSessions:live.filter(q=>q.branch_id===b&&q.status==='live').length,rooms:r.rooms.length,roomsAvailable:r.rooms.filter(q=>q.status==='available').length,assets:r.assets.length,assetsBlocked:assetsBlocked.length,maintenance:maintenance.length,money});
+  signal(b,'safety','外出安全警示／待處理停止',activeServices.filter(q=>['alert','stop_requested','stopped'].includes(q.status)).length,'outing');
+  signal(b,'uncovered','故障或修繕設備未有未結工單',uncovered,'maintenance');
+  signal(b,'overdue','已確認預約逾開始時間',overdue,'booking');
+  signal(b,'room','未來24小時預約場地需核對',roomCheck,'booking');
+  signal(b,'unassigned','待派員預約（去重）',eng.load.unassignedBookings,'booking');
+  signal(b,'roster','未結工作涉及非本館員工',eng.load.outsideRoster,'support');
+  signal(b,'serviceQuality','館內服務改善未結案',quality.filter(q=>!q.kind&&!q.offsite&&!q.season).length,'services');
+  signal(b,'outingQuality','公開陪同改善未結案',quality.filter(q=>q.offsite).length,'outing');
+  signal(b,'seasonQuality','季節服務改善未結案',quality.filter(q=>q.season).length,'seasonal');
+  signal(b,'bookingQuality','預約改善未結案',quality.filter(q=>q.kind==='booking').length,'booking');
+  signal(b,'liveQuality','直播改善未結案',quality.filter(q=>q.kind==='live').length,'live');
+  signal(b,'transaction','交易疑義尚未結案',caseCount,'tipcases');
+  signal(b,'support','來源館調度待同意或啟動',support,'support');
+ }
+ return {asOf:stamp.toISOString(),day:today,month,rows,signals};
+}
+// Recheck outstanding obligations when proposing, activating and returning.
+function transferBlockers(d,sid,b){
+ const r=d.branches[b],n=d.next,block=[];
+ if(n.access.some(q=>q.staff_id===sid&&['requested','approved','entered','exited'].includes(q.status)))block.push('未結機房許可');
+ if(n.services.some(q=>q.staff_id===sid&&!closedService(q)))block.push('未結服務');
+ if(r.bookings.some(q=>q.staff_id===sid&&!['cancelled','completed'].includes(q.status)))block.push('未結預約');
+ if(r.maintenance.some(q=>q.assignee_id===sid&&q.status!=='closed'))block.push('未結修繕');
+ if((d.live?.sessions||[]).some(q=>q.host_id===sid&&q.branch_id===b&&['pending','scheduled','live'].includes(q.status)))block.push('未結直播');
+ if(n.contextInteractions.some(q=>q.staff_id===sid&&q.kind==='live'&&['requested','accepted'].includes(q.status)))block.push('未結直播互動');
+ return block;
+}
 function planning(d){let defaultPlan={activePct:40,tip:2500,direct:15,company:15,overhead:1500000,demand:12000,productive:75,employer:12};let scenarios={},rows=[];for(let b=1;b<=3;b++){let v={...defaultPlan,demand:[16500,8500,8500][b-1],overhead:[1800000,1400000,1100000][b-1],...d.next.plan[b]},p=window.VenueOps.payrollGet(d,{role:'admin'},b).summary,head=p.headcount,mem=d.branches[b].reports.members,gross=Math.round(mem*v.activePct/100*v.tip),companyGross=Math.round(gross*(v.company/100+(100-v.direct-v.company)/100*.2)),reserve=Math.round(companyGross*.05),income=companyGross-reserve,employee=gross-companyGross,employer=Math.round(p.fixed*v.employer/100),cost=p.fixed+p.reserve+employer+v.overhead,ratio=(v.company/100+(100-v.direct-v.company)/100*.2)*.95,breakEven=ratio>0?Math.ceil(cost/ratio):null,cap=Math.floor(head*160*v.productive/100),need=Math.ceil(v.demand/(160*v.productive/100));scenarios[b]=v;rows.push({b,mem,head,gross,companyGross,reserve,income,employee,employer,cost,fixed:p.fixed,festival:p.reserve,overhead:v.overhead,net:income-cost,breakEven,capacity:cap,demand:v.demand,need,delta:head-need})}
  let suggestions=[];let spare=rows.map(r=>({...r}));for(let r of spare.filter(r=>r.delta<0))for(let s of spare.filter(s=>s.b!==r.b&&s.delta>0)){let count=Math.min(-r.delta,s.delta);if(count){suggestions.push({from:s.b,to:r.b,count});r.delta+=count;s.delta-=count}}
  return {scenarios,rows,suggestions};
@@ -279,5 +320,5 @@ function attachWorkflow(d,me,b,res){
  for(let e of n.events.filter(e=>e.branch_id===b&&(scope||e.actor_id===me.user_id)))res.logs.unshift({type:e.type,id:e.target_id,from_status:e.from,to_status:e.to,actor_id:e.actor_id,actor_role:'示範',changed_at:e.at,reason:e.reason});
  return res;
 }
-return {init,get,post,engagement,preferencePost,contextGet,contextPost,bookingContexts,liveCloseContexts,tiers,catalog,status,rules,planning,attachWorkflow,privileges,seasons,seasonInfo,restrictedRoles};
+return {init,get,post,engagement,operationalTwin,transferBlockers,preferencePost,contextGet,contextPost,bookingContexts,liveCloseContexts,tiers,catalog,status,rules,planning,attachWorkflow,privileges,seasons,seasonInfo,restrictedRoles};
 })();

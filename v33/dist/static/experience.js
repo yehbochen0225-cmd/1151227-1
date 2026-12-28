@@ -137,11 +137,19 @@ async function identityPage(){let d=await get('/identity'),warn='<div class="inl
 function unlockIdentity(id){let reason=prompt('請記錄人工核對理由（僅示範）','確認本人與替代驗證，解除鎖定');if(reason?.trim())mutate('/identity/unlock',{staff_id:id,reason})}
 const planFields=[['activePct','活躍會員比例 (%)'],['tip','每活躍會員月支持額 (NT$)'],['direct','直接員工支持占比 (%)'],['company','直接支持公司占比 (%)'],['overhead','每月其他館內營運預算 (NT$)'],['demand','每月服務需求時數'],['productive','有效服務時數比例 (%)'],['employer','雇主附加成本預留 (%)']];
 function savePlanning(){let plan={};for(let b=1;b<=3;b++){plan[b]={};for(let [k] of planFields)plan[b][k]=Number($('plan'+b+k).value)}mutate('/planning',{plan})}
+function operationalTwinPanel(t){
+ const nav=(b,p)=>menus[me.role].some(q=>q[0]===p)?btn('前往原工作台',`openTwinSource(${b},'${p}')`):'依權限交管理端';
+ const observed=table(['館別','在館編制','90日完成互動','90日互動會員 / 回訪','未結服務 / 預約','直播待結互動 / 直播中','可用場地 / 總數','受限設備 / 總數','未結修繕'],t.rows.map(r=>[branchName(r.b),r.headcount,r.completed90,r.activeMembers90+' / '+r.repeatMembers90,r.serviceOrders+' / '+r.bookings,r.liveRequests+' / '+r.liveSessions,r.roomsAvailable+' / '+r.rooms,r.assetsBlocked+' / '+r.assets,r.maintenance]));
+ const accounting=table(['館別','支持 / 退款筆數','淨支持總額','員工淨份額','公司淨份額','員工直接取得','公司代收員工份額'],t.rows.map(r=>[branchName(r.b),r.money.supports+' / '+r.money.refunds,fmt(r.money.gross),fmt(r.money.employee),fmt(r.money.company),fmt(r.money.direct),fmt(r.money.custody)]));
+ const issues=table(['館別','待處理訊號','數量','原始工作台'],t.signals.map(s=>[branchName(s.b),esc(s.label),s.count,nav(s.b,s.route)]));
+ return card('三館營運孿生 · 示範資料即時快照','<p class="muted">臺灣日期 '+esc(t.day)+' · 讀取時點 '+esc(local(t.asOf))+'。互動按來源事件去重，回訪為90日完成至少兩次；館別會員不相加。未結工作不是工時；可用場地是當下狀態，非預約時段保證。缺日期互動 '+t.rows.reduce((n,r)=>n+r.unknownDates,0)+' 筆未列入90日統計。</p>'+observed)+card(t.month+' 月支持帳本 · 示範已記錄事件','<p class="muted">交易館別歸屬，退款依發生日期沖減。訂金排除；公司份額非可用現金或正式損益。以下與預算試算完全分離。</p>'+accounting)+card('需協調事項 · 由原流程結案','<p class="muted">以下為規則提示，可能跨類重疊，不加總為案件數；跨館調度必須重新核對未結任務。</p>'+issues);
+}
+async function openTwinSource(b,p){branch=b;$('branch').value=b;await go(p)}
 async function planningPage(){let d=await api('/planning'),tot=k=>d.rows.reduce((n,r)=>n+r[k],0),h='<div class="inline-note">單月情境模擬，非營業預測。公司唯一收入為自願支持，員工直接收入不算公司收入；公司代收員工支持維持 80/20，公司份額另提 5% 準備金。訂金為負債，不算收入。人力以每人 160 小時／月與有效時數假設計算，非工時法定標準。</div><div class="cards">'+metric('三館每月人事固定',money(tot('fixed')))+metric('公司可用淨支持',money(tot('income')))+metric('營運成本試算',money(tot('cost')))+metric('月損益模擬',money(tot('net')),'負值代表資金缺口')+'</div>';
  h+=card('三館財務拆解與損益平衡',table(['館別','支持總額','員工取得','公司份額','準備金','公司可用','固定薪酬','三節預留','雇主成本預留','其他開銷','月損益','損平所需支持'],d.rows.map(r=>[branchName(r.b),money(r.gross),money(r.employee),money(r.companyGross),money(r.reserve),money(r.income),money(r.fixed),money(r.festival),money(r.employer),money(r.overhead),'<b class="'+(r.net<0?'negative':'')+'">'+money(r.net)+'</b>',r.breakEven==null?'無法損平':money(r.breakEven)])));
  h+=card('人力容量與跨館調度',table(['館別','實際人數','可用服務時數','需求時數','估計需求人數','人力餘缺'],d.rows.map(r=>[branchName(r.b),r.head,r.capacity.toLocaleString(),r.demand.toLocaleString(),r.need,(r.delta>=0?'+':'')+r.delta]))+'<p class="muted">人力缺口僅是全館總量建議，不能直接視為合格派工。須至調度介面確認職能、班表與員工本人同意。</p>'+ (d.suggestions.length?table(['建議來源館','需求館','試算人數','操作'],d.suggestions.map(s=>[branchName(s.from),branchName(s.to),s.count,me.role==='admin'?btn('檢視來源館調度',`openPlanningSupport(${s.from},${s.to})`,'primary'):'—'])):'<div class="empty">此情境目前無可互補的人力缺口</div>'));
  if(me.role==='admin')h+=card('調整三館情境',form('planForm','<div class="plan-grid">'+[1,2,3].map(b=>'<section><h3>'+branchName(b)+'</h3>'+planFields.map(([key,label])=>field(label,'<input id="plan'+b+key+'" type="number" required min="0" value="'+d.scenarios[b][key]+'">')).join('')+'</section>').join('')+'</div>','savePlanning()','更新並儲存三館情境'));
- return h+workloadPanel(await get('/engagement'));
+ return operationalTwinPanel(d.operational)+h+workloadPanel(await get('/engagement'));
 }
 async function openPlanningSupport(from,to){branch=from;$('branch').value=from;await go('support');if($('targetBranch'))$('targetBranch').value=to}
 
