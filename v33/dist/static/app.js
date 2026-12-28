@@ -36,7 +36,8 @@ function visibleNav(){
  const all=new Map(menus[me.role].map(([p,n])=>[canonicalPage(p),n]));
  if(me.role==='staff'){
    const r=VenueEnterprise.roles.find(r=>r.code===me.code);
-   const allowed=new Set(['job'+me.code,'identity','access','hcm','payroll','history','tipcases','shifts','support','workflow',...(r?.ops.routes||[]).map(canonicalPage),canonicalPage(r?.route)]);
+   const serviceRoutes=VenueNext.catalog.filter(c=>c.role===me.code).map(c=>c.season?'seasonal':c.offsite?'outing':'services');
+   const allowed=new Set([...serviceRoutes,'job'+me.code,'identity','access','hcm','payroll','history','tipcases','shifts','support','workflow',...(r?.ops.routes||[]).map(canonicalPage),canonicalPage(r?.route)]);
    return [['我的職務',[['job'+me.code,r?.name||'我的工作台']]],...menuArchitecture.slice(1).map(([g,p])=>[g,p.filter(k=>all.has(k)&&allowed.has(k)).map(k=>[k,all.get(k)])])].filter(([,p])=>p.length);
  }
  return menuArchitecture.map(([g,p])=>[g,p.filter(k=>all.has(k)&&(k!=='outing'||me.role!=='member'||me.member.tier_id>=4)).map(k=>[k,all.get(k)])]).filter(([,p])=>p.length);

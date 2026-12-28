@@ -49,7 +49,7 @@ run(fs.readFileSync('dist/static/control.js','utf8'));run(fs.readFileSync('dist/
  await assert.rejects(post('/services/'+sid+'/complete',{}),/警報/);
  await run("login('admin')");await post('/services/'+sid+'/resolve',{reason:'兩次安全回報，解除警報'});
  await run("login('worker',13)");await post('/services/'+sid+'/complete',{});await post('/identity/clock',{action:'out'});
- await run("login('member4')");q=(await run("get('/services')")).orders.find(v=>v.id===sid);assert.equal(q.status,'completed');assert.equal(q.reports.length,3);
+ await run("login('member4')");q=(await run("get('/services')")).orders.find(v=>v.id===sid);assert.equal(q.status,'completed');assert.equal(q.reports.length,3);await run("go('outing')");assert.ok(elements.content.innerHTML.includes('填寫本次服務回饋'));assert.ok(elements.content.innerHTML.includes('尊重服務界線'));await post('/services/'+sid+'/feedback',{scores:[4,4,5],issue:'none'});await run("login('worker',13)");await run("go('outing')");assert.ok(elements.content.innerHTML.includes('安全合作'));assert.ok(elements.content.innerHTML.includes('會員 已回饋'));await post('/services/'+sid+'/feedback',{scores:[5,5,5],issue:'none'});await run("login('member4')");
  await post('/tips',{branch_id:1,staff_id:13,service_ref:sid,amount_minor:100000,acknowledged:true,receipt_mode:'company_collected'});
  assert.ok((await run("get('/tips')")).some(t=>t.service_ref===sid&&t.employee_minor===80000));
  await run("login('admin')");let plan=await run("get('/planning')");assert.equal(plan.rows.length,3);assert.ok(plan.suggestions.length);assert.ok(plan.rows.every(r=>r.employee+r.companyGross===r.gross&&r.income+r.reserve===r.companyGross));

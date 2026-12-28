@@ -99,6 +99,31 @@ try{
  let first=await requestTip(rawBody);assert.equal(first.status,200);let ftx=await first.json();let retry=await requestTip(rawBody);assert.equal(retry.status,200);assert.equal((await retry.json()).transaction.gateway_tx_id,ftx.transaction.gateway_tx_id);assert.ok(!(await requestTip(rawBody.replace('10000','20000'))).ok);
  await login('reviewer');await assert.rejects(api('/payroll/'+payBatch+'/approve',{reason:'快照已變動'}),/快照已異動/);await api('/payroll/'+payBatch+'/reject',{reason:'退回重建試算'});
  console.log('V3.4 cross-period refund isolation, request-key retry, changed snapshot guard PASS');
+ // V3.4.1 complete interaction cycle: preference, clarification, renewed consent, completion, independent feedback, improvement and transaction linkage.
+ await login('member');await api('/services',{service_id:2,staff_id:1,preferences:{goal:'清楚引導與說明',pace:'較慢並清楚說明'}});let io=(await api('/services')).orders.find(q=>q.service_id===2),iid=io.id;
+ await assert.rejects(api('/services/'+iid+'/feedback',{scores:[5,5,5],issue:'none'}),/結束後/);
+ await login('member2');await assert.rejects(api('/services/'+iid+'/revise',{preferences:{goal:'一般服務',pace:'一般節奏'}}),/非本人/);
+ await login('reviewer');await assert.rejects(api('/services/'+iid+'/cancel',{reason:'越權取消'}),/無權/);
+ await login('worker',1);await assert.rejects(api('/services/'+iid+'/accept',{branch_id:2}),/非本館/);
+ await api('/services/'+iid+'/clarify',{reason:'服務節奏需確認'});await assert.rejects(api('/services/'+iid+'/accept',{}),/釐清/);
+ await login('member');assert.equal((await api('/services')).orders.find(q=>q.id===iid).interaction.clarification.reason,'服務節奏需確認');
+ await api('/services/'+iid+'/revise',{preferences:{goal:'活動參與與技巧',pace:'一般節奏'}});
+ await login('worker',1);await api('/services/'+iid+'/accept',{});await login('member');await api('/services/'+iid+'/revise',{preferences:{goal:'節奏協調',pace:'保留自主空間'}});
+ await login('admin');await assert.rejects(api('/services/'+iid+'/approve',{reason:'測試'}),/未經員工同意/);
+ await login('worker',1);await api('/services/'+iid+'/accept',{});await login('admin');await api('/services/'+iid+'/approve',{reason:'同意新版需求'});await login('worker',1);await api('/services/'+iid+'/start',{});await api('/services/'+iid+'/sos',{});await login('admin');await assert.rejects(api('/services/'+iid+'/resolve',{reason:'未得安全回報'}),/安全回報/);await login('worker',1);await api('/services/'+iid+'/safety_acknowledge',{});await login('admin');await api('/services/'+iid+'/resolve',{reason:'員工已確認安全'});await login('worker',1);await api('/services/'+iid+'/complete',{});
+ await login('member');await assert.rejects(api('/services/'+iid+'/feedback',{scores:[6,5,5],issue:'none'}),/1至5/);
+ await api('/services/'+iid+'/feedback',{scores:[2,4,5],issue:'expectation',note:'會員私有示範說明'});await assert.rejects(api('/services/'+iid+'/feedback',{scores:[5,5,5],issue:'none'}),/已提交/);
+ let itr=(await api('/tips',{staff_id:1,service_ref:iid,amount_minor:100000,receipt_mode:'company_collected',support_channel:'onsite',acknowledged:true})).transaction;
+ await login('worker',1);let iq=(await api('/services')).orders.find(q=>q.id===iid).interaction;assert.ok(iq.submitted.member&&!iq.feedback.member);assert.equal(iq.transactions[0].tx,itr.gateway_tx_id);assert.equal(iq.preferenceVersion,3);assert.ok(iq.timeline.some(e=>e.stage==='clarification_requested'));assert.equal(iq.timeline.filter(e=>e.stage==='accepted').length,2);
+ await login('admin');await api('/services/'+iid+'/improve',{action:'澄清服務範圍',note:'確認需求範圍與節奏'});await assert.rejects(api('/services/'+iid+'/review_improvement',{note:'自我覆核'}),/無權/);
+ await login('reviewer');await api('/services/'+iid+'/return_improvement',{note:'補充如何確認服務範圍'});await login('admin');await api('/services/'+iid+'/improve',{action:'教育訓練與溝通',note:'採用標準需求確認清單'});await login('reviewer');await api('/services/'+iid+'/review_improvement',{note:'已核對改善事項'});
+ await login('worker',1);await api('/services/'+iid+'/feedback',{scores:[3,5,5],issue:'communication',note:'員工私有示範說明'});
+ await login('member');iq=(await api('/services')).orders.find(q=>q.id===iid).interaction;assert.ok(iq.submitted.staff&&!iq.feedback.staff);assert.equal(iq.improvement.status,'open');assert.equal(iq.improvement.proposal,undefined);
+ await login('admin');let inter=await api('/services');iq=inter.orders.find(q=>q.id===iid).interaction;assert.ok(iq.feedback.member.note&&iq.feedback.staff.note&&iq.improvement.history.length>=2);assert.equal(inter.summaries.onsite.issues.find(q=>q.code==='expectation').count,1);assert.equal(inter.summaries.onsite.dualFeedback,1);assert.equal(inter.summaries.onsite.quality.member.count,1);assert.equal(inter.summaries.onsite.quality.member.averages[0],2);assert.equal(inter.summaries.onsite.completed,1);assert.ok(inter.summaries.onsite.responseMeasured>=1);
+ await api('/services/'+iid+'/improve',{action:'教育訓練與溝通',note:'雙方補充確認服務清單'});await login('reviewer');await api('/services/'+iid+'/review_improvement',{note:'獨立覆核雙方回饋'});
+ let si=JSON.parse(sqlite.prepare('SELECT payload FROM venue_state').get().payload).next.services.find(q=>q.id===iid);assert.equal(si.improvement.status,'closed');assert.ok(si.feedback.member&&si.feedback.staff);
+ await login('member2');assert.ok(!(await api('/services')).orders.some(q=>q.id===iid));await login('admin');assert.ok(!(await api('/services?branch_id=2')).orders.some(q=>q.id===iid));
+ console.log('V3.4.1 HTTP + SQLite: preference revision, renewed consent, independent dual feedback, privacy, improvement return/reopen, metrics and linked transaction PASS');
  // query actual stored SQLite state, not browser objects
  let row=sqlite.prepare('SELECT version,payload FROM venue_state').get();let state=JSON.parse(row.payload);assert.equal(state.next.services.find(q=>q.id===id).status,'completed');assert.equal(state.next.services.find(q=>q.id===cid).status,'completed');assert.equal(state.next.services.find(q=>q.id===oid).status,'cancelled');assert.equal(state.next.access[0].status,'closed');assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM venue_state_events WHERE target_id=? AND event_type='access'").get(pid).n,5);assert.ok(sqlite.prepare("SELECT COUNT(*) n FROM venue_state_events WHERE target_id=? AND event_type='service_orders'").get(id).n>=5);
  assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM venue_branch_records WHERE collection='assets'").get().n,240);

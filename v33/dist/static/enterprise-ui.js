@@ -31,6 +31,11 @@ async function enterprisePage(){
    else html+=card('專屬品質與交接標準',steps+'<p class="muted">'+(own?'今日已回報；可查閱下方歷史。':manager?'管理及覆核端可查看同館日報，不可代員工填寫。':'其他職務唯讀；僅可回報本人職務。')+'</p>');
    html+=card('量化日報 · '+(manager?'同館本職務':'本人')+'歷史',table(['日報編號','日期','員工編號',o.planned,o.done,'達成率','檢核','交接說明'],reports.map(t=>[t.id,esc(t.date),t.staff,t.planned,t.done,(100*t.done/t.planned).toFixed(1)+'%',t.checks.filter(Boolean).length+'/3',esc(t.reason)]))+'<p class="muted">達成率＝完成數 ÷ 計畫數；累計按工作量加權。此資料為員工自行回報，並非獨立驗收或自動評分。</p>');
    if(task.length)html+=card('既有工作交接紀錄',table(['編號','員工','工作','回報','時間'],task.map(t=>[t.id,t.staff,esc(t.task),esc(t.reason),local(t.at)])));
+   if(VenueNext.catalog.some(c=>c.role===r.code)){
+    let v=await get('/services'),ids=new Set(d.staff.filter(s=>s.code===r.code).map(s=>s.id)),orders=v.orders.filter(q=>ids.has(q.staff_id));
+    const pending=orders.filter(q=>q.status==='requested').length,need=orders.filter(q=>q.interaction.clarification).length,feedback=orders.filter(q=>['completed','cancelled','declined'].includes(q.status)&&!q.interaction.submitted.staff).length;
+    html+=card('會員互動待辦','<div class="interaction-kpis"><div><small>待回覆服務</small><strong>'+pending+'</strong></div><div><small>需求待釐清</small><strong>'+need+'</strong></div><div><small>員工尚未回饋</small><strong>'+feedback+'</strong></div></div><div class="actions">'+[...new Set(VenueNext.catalog.filter(c=>c.role===r.code).map(c=>c.season?'seasonal':c.offsite?'outing':'services'))].map(k=>eroute(k,{services:'館內服務任務',seasonal:'季節活動',outing:'外出任務'}[k])).join('')+'</div><p class="muted">依實際服務單統計，不把會員消費或員工婉拒作為負面考核。</p>');
+   }
    return html;
  }
  if(page==='hcm'){

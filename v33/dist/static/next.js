@@ -86,10 +86,64 @@ const memberProfile=(d,id)=>Object.values(d.profiles).find(p=>p.member_id===id);
 function check(x,msg){if(!x)throw Error(msg)}
 function role(me,...rs){check(rs.includes(me.role),'此角色無權操作')}
 const memberOwned=(me,q)=>me.role==='member'?q.member_id===me.member_id:me.role==='staff'?q.staff_id===me.staff_id:true;
+// Service interaction data uses the existing service order ID. No separate duplicate order or score ledger.
+const interactionPolicy={
+ goals:['一般服務','清楚引導與說明','活動參與與技巧','節奏協調','動線與座位協助'],
+ pace:['一般節奏','較慢並清楚說明','保留自主空間'],
+ dimensions:{member:['需求符合','說明清楚','尊重服務界線'],staff:['需求表達清楚','互動尊重','安全合作']},
+ issues:{none:'無明顯問題',expectation:'需求或期待落差',wait:'等待時間過長',communication:'溝通與說明不足',handover:'服務／交接未完成',boundary:'不當要求或界線疑慮',safety:'安全疑慮',accessibility:'動線或可及性問題',other:'其他需協調事項'},
+ actions:['澄清服務範圍','改善等待與排程','改善交接與服務流程','教育訓練與溝通','安全與界線處置','動線或可及性改善','轉介既有交易爭議流程'],
+ clarifications:['服務範圍需確認','服務節奏需確認','場地與動線需確認'],responseTargetMinutes:30, scoreScale:5
+};
+const closedService=q=>['completed','cancelled','declined'].includes(q.status);
+const interactionStaff=q=>q.feedback?.staff,interactionMember=q=>q.feedback?.member;
+function serviceTimeline(d,q){
+ const ev=d.next.events.filter(e=>e.type==='service_orders'&&e.target_id===q.id&&e.to!==e.from).slice().reverse();
+ let events=[{stage:'requested',at:q.created_at}];
+ for(let e of ev)if(e.from!=='created')events.push({stage:e.to,at:e.at,seq:e.id});
+ for(let e of d.next.events.filter(e=>e.type==='service_interaction'&&e.target_id===q.id&&['clarification_requested','preference_revised'].includes(e.to)))events.push({stage:e.to,at:e.at,seq:e.id});
+ return events.sort((a,b)=>Date.parse(a.at)-Date.parse(b.at)||(a.seq||0)-(b.seq||0));
+}
+function serviceInteraction(d,q,me){
+ const manager=['admin','reviewer'].includes(me.role),timeline=serviceTimeline(d,q),response=timeline.find(e=>['accepted','declined'].includes(e.stage)),started=timeline.find(e=>e.stage==='active'),ended=timeline.find(e=>e.stage==='completed'),at=t=>t?Date.parse(t.at):NaN,minutes=(a,b)=>Number.isFinite(at(a)+at(b))?Math.max(0,Math.round((at(b)-at(a))/60000)):null;
+ const member=interactionMember(q),staff=interactionStaff(q),im=q.improvement;
+ const tips=d.branches[q.branch_id].tips.filter(t=>t.service_ref===q.id&&t.member_id===q.member_id&&t.staff_id===q.staff_id).map(t=>({tx:t.gateway_tx_id,gross:t.gross_tip,employee:t.employee_minor,company:t.company_minor,status:t.status,net:t.status==='refunded'?0:t.gross_tip}));
+ return {preferences:q.preferences||null,preferenceVersion:q.preferenceVersion||1,clarification:q.clarification||null,timeline,responseMinutes:minutes(timeline[0],response),serviceMinutes:minutes(started,ended),submitted:{member:!!member,staff:!!staff},feedback:manager?{member:member||null,staff:staff||null}:{[me.role]:q.feedback?.[me.role]||null},improvement:im?manager?im:{status:im.status,updated_at:im.updated_at}:null,transactions:tips};
+}
+function interactionSummary(orders,manager){
+ const closed=orders.filter(q=>closedService(q)),responded=orders.filter(q=>q.interaction.timeline.some(e=>['accepted','declined'].includes(e.stage))),eligible=orders.filter(q=>q.status==='requested'||responded.includes(q)),completed=orders.filter(q=>q.status==='completed'),accepted=orders.filter(q=>{let a=q.interaction.timeline,last=a.findLastIndex(e=>e.stage==='requested');return a.slice(last+1).some(e=>e.stage==='accepted')}),acceptedClosed=accepted.filter(q=>closedService(q)),mins=responded.map(q=>q.interaction.responseMinutes).filter(Number.isFinite).sort((a,b)=>a-b),med=mins.length?mins.length%2?mins[Math.floor(mins.length/2)]:(mins[mins.length/2-1]+mins[mins.length/2])/2:null;
+ const result={requests:orders.length,waitingOverTarget:orders.filter(q=>q.status==='requested'&&Date.now()-Date.parse(q.interaction.timeline.findLast(e=>['requested','preference_revised'].includes(e.stage))?.at||q.created_at)>interactionPolicy.responseTargetMinutes*60000).length,clarificationPending:orders.filter(q=>q.status==='requested'&&q.interaction.clarification?.status==='pending').length,responded:responded.length,responseEligible:eligible.length,medianResponseMinutes:med,responseWithinTarget:mins.filter(n=>n<=interactionPolicy.responseTargetMinutes).length,responseMeasured:mins.length,completed:completed.length,completedEligible:completed.filter(q=>acceptedClosed.includes(q)).length,acceptedClosed:acceptedClosed.length,closed:closed.length,dualFeedback:closed.filter(q=>q.interaction.submitted.member&&q.interaction.submitted.staff).length,memberFeedback:closed.filter(q=>q.interaction.submitted.member).length,staffFeedback:closed.filter(q=>q.interaction.submitted.staff).length,openImprovements:orders.filter(q=>q.interaction.improvement&&q.interaction.improvement.status!=='closed').length};
+ if(manager){
+  result.issues=Object.entries(interactionPolicy.issues).filter(([k])=>k!=='none').map(([code,label])=>({code,label,count:orders.filter(q=>[q.interaction.feedback.member,q.interaction.feedback.staff].some(f=>f?.issue===code)).length}));
+  result.quality=Object.fromEntries(['member','staff'].map(r=>{let f=completed.map(q=>q.interaction.feedback[r]).filter(x=>Array.isArray(x?.scores));return [r,{count:f.length,averages:interactionPolicy.dimensions[r].map((_,i)=>f.length?Math.round(f.reduce((n,x)=>n+x.scores[i],0)/f.length*100)/100:null)}]}));
+ }
+ return result;
+}
+function feedbackAction(d,me,q,act,x){
+ const e=(from,to,why)=>event(d,me,q.branch_id,'service_interaction',q.id,from,to,why);
+ const note=String(x.note||'').trim();check(note.length<=150,'回饋最多150字（勿輸入真實個資）');
+ if(act==='feedback'){
+  role(me,'member','staff');check(closedService(q),'服務結束後才可提交回饋');q.feedback??={};check(!q.feedback[me.role],'本方回饋已提交');
+  check(Object.hasOwn(interactionPolicy.issues,x.issue),'請選擇問題類型');let scores=q.status==='completed'?x.scores:null;
+  check(scores===null||Array.isArray(scores)&&scores.length===3&&scores.every(n=>Number.isInteger(n)&&n>=1&&n<=5),'三項評分須為1至5分');
+  if(q.status==='completed')check(Array.isArray(scores),'完成服務須填寫三項評分');
+  const need=x.followup===true||x.issue!=='none'||(scores||[]).some(n=>n<=2);
+  q.feedback[me.role]={scores,issue:x.issue,note,followup:need,at:now()};e('not_submitted',me.role+'_submitted','本方已回饋');
+  if(need){let old=q.improvement;let history=old?.history||[];if(old&&(old.status!=='open'||old.proposal))history.push({status:old.status,action:old.action,proposal:old.proposal,reviewNote:old.reviewNote,updated_at:old.updated_at});q.improvement={status:'open',updated_at:now(),history};e(old?.status||'none','open','回饋需人工協調')}
+  return {};
+ }
+ let im=q.improvement;check(im,'尚無改善案件');
+ if(act==='improve'){role(me,'admin');check(im.status==='open','非待提出改善狀態');check(interactionPolicy.actions.includes(x.action)&&note.length>=2,'請選擇改善措施及填寫說明');im.status='review';im.action=x.action;im.proposal=note;im.handler=me.user_id;im.reviewNote=null;im.updated_at=now();e('open','review','管理提出改善')}
+ else if(act==='review_improvement'||act==='return_improvement'){role(me,'reviewer');check(im.status==='review'&&im.handler!==me.user_id,'須由獨立覆核端處理');check(note.length>=2,'請填寫覆核說明');im.reviewNote=note;im.reviewer=me.user_id;im.status=act==='review_improvement'?'closed':'open';if(im.status==='open'){im.history??=[];im.history.push({status:'returned',action:im.action,proposal:im.proposal,reviewNote:note,updated_at:now()});im.action=null;im.proposal=null}im.updated_at=now();e('review',im.status,'獨立覆核')}
+ else throw Error('未知互動動作');
+ return {};
+}
 function get(d,me,b,p){
  const n=d.next,prof=me.member_id?memberProfile(d,me.member_id):null;
  if(p==='/benefits'){return {tiers,catalog,privileges,seasons,activeSeasons:seasonInfo(),remaining:memberQuota(d,me),member:prof?.member,upgrades:n.upgrades.filter(q=>me.role==='member'?q.member_id===me.member_id:['admin','reviewer'].includes(me.role)),participated:!!(n.participation[me.member_id]||[]).includes(date()),staff:Object.values(d.branches).flatMap(v=>v.staff).filter(s=>s.current_branch_id===b).map(s=>({staff_id:s.staff_id,name:s.display_name,code:s.code,job:s.job,availability:s.availability})),pointsRule:'每日一次免費安全與服務導覽確認 +1 點；累積完成服務每次 +1 點（每天最多一次）；斗內不計點。級距申請由管理端確認。'}}
- if(p==='/services'){let orders=n.services.filter(q=>q.branch_id===b&&memberOwned(me,q)).map(q=>me.role==='member'?{...q,reports:q.reports.map(({stage,at})=>({stage,at})),alertLevel:q.alertLevel,alerts:q.alerts.map(a=>({level:a.level,status:a.status,at:a.at}))}:q);return {catalog,orders,privileges,seasons,activeSeasons:seasonInfo(),remaining:memberQuota(d,me)}}
+ if(p==='/services'){let manager=['admin','reviewer'].includes(me.role),orders=n.services.filter(q=>q.branch_id===b&&memberOwned(me,q)).map(q=>{
+ const {feedback,improvement,preferences,clarification,...base}=q,visible=me.role==='member'?{...base,reports:q.reports.map(({stage,at})=>({stage,at})),alertLevel:q.alertLevel,alerts:q.alerts.map(a=>({level:a.level,status:a.status,at:a.at}))}:base;return {...visible,interaction:serviceInteraction(d,q,me)};
+ });let summaries={onsite:interactionSummary(orders.filter(q=>!q.offsite&&!q.season),manager),offsite:interactionSummary(orders.filter(q=>q.offsite&&!q.season),manager),seasonal:interactionSummary(orders.filter(q=>!!q.season),manager)};return {catalog,orders,privileges,seasons,activeSeasons:seasonInfo(),remaining:memberQuota(d,me),interactionPolicy,summaries}}
  if(p==='/identity'){role(me,'staff','admin','reviewer');if(me.role==='staff')return {bio:bio(d,me.staff_id),attendance:attendance(d,me.staff_id)};return {cases:Object.values(n.bio).filter(q=>isStaff(d,q.staff_id)?.current_branch_id===b),attendance:d.branches[b].staff.map(s=>attendance(d,s.staff_id))}}
  if(p==='/access'){role(me,'staff','admin','reviewer');let person=isStaff(d,me.staff_id),rooms=d.branches[b].rooms.filter(r=>restrictedRoles[r.room_type]).map(r=>({...r,eligible:me.role!=='staff'||person?.current_branch_id===b&&restrictedRoles[r.room_type].includes(person.code),authorizedRoles:restrictedRoles[r.room_type]}));return {eligible:me.role==='staff'&&rooms.some(r=>r.eligible),rooms,permits:n.access.filter(q=>q.branch_id===b&&(me.role!=='staff'||q.staff_id===me.staff_id)),bio:me.role==='staff'?bio(d,me.staff_id):null}}
  if(p==='/planning'){role(me,'admin','reviewer');return planning(d)}
@@ -106,20 +160,24 @@ function post(d,me,b,parts,x){const n=d.next,k=parts[0],id=+parts[1],act=parts[2
  if(offsite){check(memberQuota(d,me).outings>0,'本季外出陪同名額已用完');let location=String(x.venue||'').trim(),day=String(x.day||''),minutes=Number(x.duration),slot=String(x.slot||'');let ahead=(Date.parse(day+'T00:00:00Z')-Date.parse(date()+'T00:00:00Z'))/86400000;
  check(location.length>=2&&location.length<=80&&['10:00','13:00','16:00'].includes(slot)&&/^\d{4}-\d{2}-\d{2}$/.test(day)&&Number.isFinite(ahead)&&ahead>=0&&ahead<=tiers[me.member.tier_id-1].advance_days&&[60,90,120,180,240].includes(minutes)&&minutes<=tier.maxMinutes,'請填寫有效公開場所、日期、時段及級距時間上限');
  check(x.safety_ack===true,'須確認安全與自願同意規則');plan={venue:location,day,slot,duration:minutes,checkpoints:[0,Math.min(30,minutes/2),minutes],policy:'OUT-2026-12',agreed:true};}
- let quarter=Math.floor(new Date().getMonth()/3),year=new Date().getFullYear();if(c.offer==='季節禮遇'||c.offer==='限定名額'){let used=n.services.filter(q=>q.member_id===me.member_id&&q.service_id===c.id&&!['cancelled','declined'].includes(q.status)&&new Date(q.created_at).getFullYear()===year&&Math.floor(new Date(q.created_at).getMonth()/3)===quarter).length;check(used<Math.max(1,me.member.tier_id-1),'本季此項禮遇名額已用完')}let q={id:++d.seq,branch_id:b,member_id:me.member_id,staff_id:s.staff_id,staff:s.display_name,member:me.member.display_name,service_id:c.id,name:c.name,offsite,plan,season:c.season||null,campaign_year:c.season?seasonYear(c.season):null,status:'requested',reports:[],alerts:[],alertLevel:0,elapsed:0,created_at:now(),reason:'',public_place:offsite?'已確認公開場所（示範）':'館內'};n.services.unshift(q);e('service_orders',q.id,'created','requested','會員申請');return {}}
- let q=n.services.find(q=>q.id===id);check(q&&memberOwned(me,q),'非本人服務');let from=q.status;const own=()=>{role(me,'staff');check(me.staff_id===q.staff_id,'非受派員工')};const admin=()=>role(me,'admin');
- if(act==='accept'||act==='decline'){own();check(from==='requested','邀請已處理');q.status=act==='accept'?'accepted':'declined'}
+ let quarter=Math.floor(new Date().getMonth()/3),year=new Date().getFullYear();if(c.offer==='季節禮遇'||c.offer==='限定名額'){let used=n.services.filter(q=>q.member_id===me.member_id&&q.service_id===c.id&&!['cancelled','declined'].includes(q.status)&&new Date(q.created_at).getFullYear()===year&&Math.floor(new Date(q.created_at).getMonth()/3)===quarter).length;check(used<Math.max(1,me.member.tier_id-1),'本季此項禮遇名額已用完')}let preferences=x.preferences??{goal:'一般服務',pace:'一般節奏'};check(preferences&&interactionPolicy.goals.includes(preferences.goal)&&interactionPolicy.pace.includes(preferences.pace),'需求偏好不合法');let q={id:++d.seq,branch_id:b,preferences:{goal:preferences.goal,pace:preferences.pace},member_id:me.member_id,staff_id:s.staff_id,staff:s.display_name,member:me.member.display_name,service_id:c.id,name:c.name,offsite,plan,season:c.season||null,campaign_year:c.season?seasonYear(c.season):null,status:'requested',reports:[],alerts:[],alertLevel:0,elapsed:0,created_at:now(),reason:'',public_place:offsite?'已確認公開場所（示範）':'館內'};n.services.unshift(q);e('service_orders',q.id,'created','requested','會員申請');return {}}
+ let q=n.services.find(q=>q.id===id);check(q&&memberOwned(me,q),'非本人服務');check(q.branch_id===b,'非本館服務');if(['feedback','improve','review_improvement','return_improvement'].includes(act))return feedbackAction(d,me,q,act,x);let from=q.status;const own=()=>{role(me,'staff');check(me.staff_id===q.staff_id,'非受派員工')};const admin=()=>role(me,'admin');
+ if(act==='clarify'){own();check(from==='requested'&&!q.clarification,'只能提出一次待釐清事項；會員回覆後可再次提出');check(interactionPolicy.clarifications.includes(x.reason),'請選擇釐清原因');q.clarification={status:'pending',reason:x.reason,at:now()};q.updated_at=now();e('service_interaction',id,'requested','clarification_requested','員工提出需求釐清',q.branch_id);return {}}
+ if(act==='revise'){role(me,'member');check(['requested','accepted'].includes(from),'已核准後不得單方修改需求');let pref=x.preferences;check(pref&&interactionPolicy.goals.includes(pref.goal)&&interactionPolicy.pace.includes(pref.pace),'需求偏好不合法');q.preferences={goal:pref.goal,pace:pref.pace};q.preferenceVersion=(q.preferenceVersion||1)+1;q.clarification=null;q.status='requested';q.updated_at=now();e('service_interaction',id,from,'preference_revised','會員重新確認需求，第 '+q.preferenceVersion+' 版',q.branch_id);if(from==='accepted')e('service_orders',id,from,'requested','修改需求須重新取得員工同意',q.branch_id);return {}}
+
+ if(act==='accept'||act==='decline'){own();check(from==='requested','邀請已處理');check(act==='decline'||!q.clarification,'須先完成需求釐清');q.status=act==='accept'?'accepted':'declined';if(act==='decline')q.clarification=null}
  else if(act==='approve'){admin();check(from==='accepted','未經員工同意');check(String(x.reason||'').trim(),'須審核記錄');q.status='approved';q.reviewer_id=me.user_id}
  else if(act==='start'){own();check(from==='approved','尚未核准');check(!q.offsite||anyFresh(bio(d,me.staff_id)),'外出服務須完成示範身分驗證');let att=attendance(d,me.staff_id);check(att.status!=='resting'&&(att.workMinutes||0)<240,'先完成示範休息流程');q.status='active';if(q.offsite)q.reports.push({stage:'出發',at:now()});q.elapsed=0}
  else if(act==='arrive'||act==='return'){own();check(q.offsite&&['active','alert'].includes(from),'非外出進行中');let stage=act==='arrive'?'抵達':'返館';check(q.reports.length===(act==='arrive'?1:2),'須依序回報出發、抵達、返館');q.reports.push({stage,at:now()});q.elapsed=0;q.lastSafety=now();q.recoveryRequired=false}
  else if(act==='heartbeat'){own();check(q.offsite&&['active','alert'].includes(from),'非外出進行中');q.elapsed=0;q.lastSafety=now();q.recoveryRequired=false;q.heartbeat=(q.heartbeat||0)+1}
  else if(act==='tick'){admin();check(q.offsite&&['active','alert'].includes(from),'非外出進行中');q.elapsed+=3;for(let [m,level] of [[3,1],[9,2],[15,3]])if(q.elapsed>=m&&q.alertLevel<level){q.alertLevel=level;q.alerts.push({level,status:'open',at:now(),reason:'模擬失聯 '+m+' 分鐘'});q.status='alert';q.recoveryRequired=true}}
+ else if(act==='safety_acknowledge'){own();check(!q.offsite&&from==='alert','限館內安全警報');q.lastSafety=now();q.elapsed=0;q.recoveryRequired=false}
  else if(act==='sos'){own();check(['active','alert'].includes(from),'服務未開始');q.status='alert';q.recoveryRequired=true;q.alertLevel=3;q.alerts.push({level:3,status:'open',at:now(),reason:'員工主動求助（模擬）'});}
  else if(act==='resolve'){admin();check(from==='alert'&&q.lastSafety&&q.elapsed===0&&!q.recoveryRequired,'須先取得員工安全回報');check(String(x.reason||'').trim(),'須填寫處置理由');q.alerts.forEach(a=>a.status='resolved');q.status='active';q.alertLevel=0;q.recoveryRequired=false}
  else if(act==='complete'){own();check(from==='active'&&(!q.offsite||q.reports.length===3),'未完成三次回報或警報未解除');q.status='completed';let m=memberProfile(d,q.member_id).member,key='service:'+q.member_id+':'+date();if(!n.participation[key]){n.participation[key]=[date()];m.points++}}
  else if(act==='safe_return'){own();check(q.offsite&&from==='stop_requested','尚未提出安全停止');q.status='stopped';q.safe_at=now();q.elapsed=0;q.recoveryRequired=false}
  else if(act==='close_stop'){admin();check(from==='stopped'&&String(x.reason||'').trim(),'需員工安全離場及管理查核');q.status='cancelled';q.alerts.forEach(a=>a.status='resolved')}
- else if(act==='cancel'){check(['requested','accepted','approved','active','alert'].includes(from),'已結案');check(me.role!=='member'||['requested','accepted','approved'].includes(from),'進行中請由員工或管理端安全停止');check(String(x.reason||'').trim(),'需填理由');if(q.offsite&&['active','alert'].includes(from)){q.status='stop_requested';q.recoveryRequired=true;q.alertLevel=3;q.alerts.push({level:3,status:'open',at:now(),reason:'安全停止：待員工回報'});}else q.status='cancelled'}
+ else if(act==='cancel'){role(me,'member','staff','admin');check(['requested','accepted','approved','active','alert'].includes(from),'已結案');check(me.role!=='member'||['requested','accepted','approved'].includes(from),'進行中請由員工或管理端安全停止');check(String(x.reason||'').trim(),'需填理由');if(q.offsite&&['active','alert'].includes(from)){q.status='stop_requested';q.recoveryRequired=true;q.alertLevel=3;q.alerts.push({level:3,status:'open',at:now(),reason:'安全停止：待員工回報'});}else {q.status='cancelled';q.clarification=null}}
  else throw Error('未知服務動作');q.updated_at=now();e('service_orders',id,from,q.status,x.reason||act,q.branch_id);return {}
  }
  if(k==='identity'){
