@@ -56,6 +56,7 @@ async function livePage(){
   
   if(mine&&['live','scheduled'].includes(s.status))actions+=control('結束','end')
   if(admin&&['pending','scheduled','live'].includes(s.status))actions+=control('停播','suspend')
+  if(me.role==='member'&&s.status==='ended')actions+=btn('自願支持',`liveTip(${s.id},${s.host_id},${s.branch_id})`);
   actions+=btn('檢舉',`flagLive(${s.id})`)
   return [s.id,branchName(s.branch_id),esc(s.studio),esc(s.host_name),esc(s.title),statusTitle(s.status),actions]
  })
@@ -72,7 +73,7 @@ function judge(i,entry_id){
  let x={entry_id};for(let [k,label] of [['quality','內容品質'],['standards','服務規範'],['team','團隊合作']]){let v=prompt(label+'（0–100 分）');if(!v?.trim())return;x[k]=Number(v)}
  x.reason=prompt('評分理由（雙方可見）');if(x.reason)livePost('contests/'+i+'/reviews',x)
 }
-function liveTip(id,sid,b){chosenStaff=sid;branch=b;$('branch').value=b;tipSession=id;go('tip')}
+function liveTip(id,sid,b){chosenStaff=sid;branch=b;$('branch').value=b;tipSession=id;bookingTipId=null;serviceTipId=null;go('tip')}
 function stopVideo(){camera?.getTracks().forEach(t=>t.stop());camera=null;casting=0}
 window.addEventListener('pagehide',stopVideo)
 async function startVideo(id){notice('本展示停用真實拍攝、錄音與直播影像；請使用模擬直播狀態。',true)}
@@ -104,8 +105,13 @@ async function expensesPage(){
 function addCost(){mutate('/expenses',{category:$('cat').value,branch_id:branch,evidence_ref:$('refNo').value,amount_minor:+$('cost').value*100})}
 function verifyCost(i,action){mutate('/expenses/'+i+'/review',{action})}
 function closeCase(i){let reason=prompt('調查結果與處理方式');if(reason)mutate('/risk/'+i+'/resolve',{reason})}
+let bookingTipId=null;
+function bookingTip(id,sid){chosenStaff=sid;bookingTipId=id;serviceTipId=null;tipSession=null;go('tip')}
+function bookingSupportCell(b){let rows=b.linked_support||[];return rows.length?rows.map(t=>'<div class="small">'+esc(t.tx)+' · '+fmt(t.net)+(t.status==='refunded'?'（已退款）':'')+'</div>').join(''):'—'}
+function interactionLedgerCard(d){let names={service:'館內／館外／限定服務',booking:'指定員工預約',live:'直播場次',standalone:'獨立自願支持',unverified:'待查核關聯'};return card('互動來源與交易勾稽','<p class="muted">已核對來源 '+d.linked+' / '+d.total+' 筆；獨立支持不冒充服務紀錄。金額為本站示範帳務，退款保留原始筆數。</p>'+table(['來源','交易數','退款數','原始金額','淨額','員工淨額','公司淨額'],d.groups.map(g=>[names[g.kind],g.count,g.refunded,fmt(g.gross),fmt(g.net),fmt(g.employee),fmt(g.company)])))}
 function bookOps(b){
  let id=b.booking_id
+ if(me.role==='member'&&b.status==='completed'&&b.staff_id&&b.assignment_status==='accepted')return btn('自願支持指定員工',`bookingTip(${ id },${b.staff_id})`,'primary');
  if(me.role==='member'&&['pending','confirmed'].includes(b.status))return btn('改期',`moveBooking(${id})`)
  if(me.role==='admin'&&['confirmed','in_progress'].includes(b.status))return btn(b.status==='confirmed'?'入場':'結束服務',`mutate('/bookings/${id}/service',{action:'${b.status==='confirmed'?'start':'finish'}'})`,'primary')
  return ''

@@ -19,7 +19,7 @@ let selectedService=0,serviceCategory='',serviceOrdersFilter='',seasonChoice='';
 function chooseService(id){selectedService=id;let c=VenueNext.catalog.find(c=>c.id===id);return go(c?.offsite?'outing':c?.season?'seasonal':'services')}
 async function serviceRequest(){let sid=Number($('serviceEmployee').value);let result=await mutate('/services',{branch_id:branch,service_id:selectedService,staff_id:sid,preferences:{goal:$('interactionGoal').value,pace:$('interactionPace').value},public_place:!!$('publicVenue')?.checked,venue:$('outVenue')?.value,day:$('outDay')?.value,slot:$('outSlot')?.value,duration:+($('outDuration')?.value||0),safety_ack:!!$('outSafety')?.checked});if(result){selectedService=null;render()}}
 function serviceAct(id,act){if(['approve','resolve','cancel','close_stop'].includes(act))return actionReason('/services/'+id+'/'+act,act==='approve'?'確認員工同意、合格服務與安全條件':act==='resolve'?'已獲得員工安全回報，確認警報解除':act==='close_stop'?'已確認員工安全離場及事件查核':'取消或安全停止原因');mutate('/services/'+id+'/'+act,{})}
-let serviceTipId=null;function serviceTip(sid,id){chosenStaff=sid;serviceTipId=id;go('tip')}
+let serviceTipId=null;function serviceTip(sid,id){chosenStaff=sid;serviceTipId=id;bookingTipId=null;tipSession=null;go('tip')}
 function experienceState(s){return '<span class="pill '+(['alert','locked','declined','cancelled','stop_requested'].includes(s)?'bad':['requested','accepted','unverified'].includes(s)?'warn':'')+'">'+esc(VenueNext.status[s]||stateName(s))+'</span>'}
 function memberPrivilegePanel(d,m){
  const t=d.privileges[m.tier_id-1],a=d.activeSeasons.at(-1),season=d.seasons.find(s=>s.id===a),next=d.tiers[m.tier_id],available=d.catalog.filter(c=>c.tier<=m.tier_id&&!c.season),seasonal=d.catalog.filter(c=>c.tier<=m.tier_id&&c.season===a);
