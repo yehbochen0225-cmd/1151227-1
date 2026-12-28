@@ -33,9 +33,10 @@ async function enterprisePage(){
    if(task.length)html+=card('既有工作交接紀錄',table(['編號','員工','工作','回報','時間'],task.map(t=>[t.id,t.staff,esc(t.task),esc(t.reason),local(t.at)])));
    if(VenueNext.catalog.some(c=>c.role===r.code)){
     let v=await get('/services'),ids=new Set(d.staff.filter(s=>s.code===r.code).map(s=>s.id)),orders=v.orders.filter(q=>ids.has(q.staff_id));
-    const pending=orders.filter(q=>q.status==='requested').length,need=orders.filter(q=>q.interaction.clarification).length,feedback=orders.filter(q=>['completed','cancelled','declined'].includes(q.status)&&!q.interaction.submitted.staff).length;
-    html+=card('會員互動待辦','<div class="interaction-kpis"><div><small>待回覆服務</small><strong>'+pending+'</strong></div><div><small>需求待釐清</small><strong>'+need+'</strong></div><div><small>員工尚未回饋</small><strong>'+feedback+'</strong></div></div><div class="actions">'+[...new Set(VenueNext.catalog.filter(c=>c.role===r.code).map(c=>c.season?'seasonal':c.offsite?'outing':'services'))].map(k=>eroute(k,{services:'館內服務任務',seasonal:'季節活動',outing:'外出任務'}[k])).join('')+'</div><p class="muted">依實際服務單統計，不把會員消費或員工婉拒作為負面考核。</p>');
+    const need=orders.filter(q=>q.interaction.clarification).length,feedback=orders.filter(q=>['completed','cancelled','declined'].includes(q.status)&&!q.interaction.submitted.staff).length;
+    html+=card('會員互動待辦','<div class="interaction-kpis"><div><small>需求待釐清</small><strong>'+need+'</strong></div><div><small>員工尚未回饋</small><strong>'+feedback+'</strong></div></div><div class="actions">'+[...new Set(VenueNext.catalog.filter(c=>c.role===r.code).map(c=>c.season?'seasonal':c.offsite?'outing':'services'))].map(k=>eroute(k,{services:'館內服務任務',seasonal:'季節活動',outing:'外出任務'}[k])).join('')+'</div><p class="muted">依實際服務單統計，不把會員消費或員工婉拒作為負面考核。</p>');
    }
+   if(own||manager)html+=workloadPanel(await get('/engagement'),manager?r.code:null);
    return html;
  }
  if(page==='hcm'){

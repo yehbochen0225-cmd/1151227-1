@@ -71,7 +71,7 @@ let now=()=>new Date().toISOString(),date=()=>new Date().toLocaleDateString('sv-
 function init(d){
  if(!d.next){d.next={services:[],upgrades:[],bio:{},attendance:{},participation:{},plan:{},events:[]};for(let [a,id] of seedMembers){let p=d.profiles[a]||{user_id:302+id,username:'member-'+String(id).padStart(4,'0'),role:'member',member_id:id,home_branch_id:1,staff_id:null,current_branch_id:null,member:{member_id:id,user_id:302+id,home_branch_id:1,display_name:'會員 M'+String(id).padStart(4,'0'),leaderboard_opt_in:0,status:'active'}};p.member.tier_id=id;p.member.tier_name=tiers[id-1].tier_name;p.member.advance_days=tiers[id-1].advance_days;p.member.points=tiers[id-1].points;d.profiles[a]=p}
  }
- d.next.access??=[];d.next.contextInteractions??=[];for(let br of Object.values(d.branches))for(let person of br.staff)bio(d,person.staff_id);if(!d.profiles.escort){d.profiles.escort={...d.profiles.staff,user_id:15,username:'staff-013',staff_id:13,current_branch_id:1}}d.tiers=tiers;for(let p of Object.values(d.profiles))if(p.role==='member'){let t=tiers[p.member.tier_id-1]||tiers[0];Object.assign(p.member,{tier_name:t.tier_name,advance_days:t.advance_days})}
+ d.next.access??=[];d.next.contextInteractions??=[];d.next.memberPreferences??={};for(let br of Object.values(d.branches))for(let person of br.staff)bio(d,person.staff_id);if(!d.profiles.escort){d.profiles.escort={...d.profiles.staff,user_id:15,username:'staff-013',staff_id:13,current_branch_id:1}}d.tiers=tiers;for(let p of Object.values(d.profiles))if(p.role==='member'){let t=tiers[p.member.tier_id-1]||tiers[0];Object.assign(p.member,{tier_name:t.tier_name,advance_days:t.advance_days})}
  return d;
 }
 const restrictedRoles={server_room:['R19','R22','R09','R07'],security:['R19','R14','R26'],admin:['R19','R20','R21','R22','R25'],kitchen:['R19','R24']};
@@ -165,6 +165,32 @@ function contextPost(d,me,b,parts,x){
  if(['accept','decline'].includes(act)){role(me,'staff');check(q.kind==='live'&&q.status==='requested'&&d.live.sessions.some(s=>s.id===q.source_id&&s.status==='live'),'非待確認直播互動');let from=q.status;q.status=act==='accept'?'accepted':'declined';contextEvent(d,me,q,from,q.status,act==='accept'?'主播同意示範互動':'主播自願婉拒');return {}}
  return feedbackAction(d,me,q,act,x);
 }
+// Evidence-based engagement: count distinct source interactions, never tips as visits.
+function engagement(d,me,b){
+ const manager=['admin','reviewer'].includes(me.role),n=d.next,r=d.branches[b],nowMs=Date.now(),since=nowMs-90*86400000,until=nowMs+7*86400000,records=new Map(),unknown=new Set(),valid=t=>Number.isFinite(Date.parse(t)),inWindow=t=>valid(t)&&Date.parse(t)>=since&&Date.parse(t)<=nowMs;
+ const add=(kind,ref,mid,at)=>{if(!mid||me.role==='member'&&mid!==me.member_id)return;let key=kind+':'+ref+':'+mid;if(!valid(at)){if(!records.has(key))unknown.add(key);return}unknown.delete(key);if(inWindow(at)&&!records.has(key))records.set(key,{kind,member_id:mid,at})};
+ if(me.role!=='staff'){
+  for(let q of n.services.filter(q=>q.branch_id===b&&q.status==='completed')){let at=n.events.find(e=>e.type==='service_orders'&&e.target_id===q.id&&e.to==='completed')?.at;add(q.season?'seasonal':q.offsite?'offsite':'onsite',q.id,q.member_id,at)}
+  for(let q of r.bookings.filter(q=>q.status==='completed')){let at=q.completed_at||d.flow_logs.find(e=>e.type==='bookings'&&e.branch===b&&e.id===q.booking_id&&e.to_status==='completed'&&e.from_status==='in_progress')?.changed_at;add('booking',q.booking_id,q.member_id,at)}
+  for(let q of n.contextInteractions.filter(q=>q.branch_id===b&&q.kind==='live'&&q.status==='completed')){let at=n.events.find(e=>e.type==='context_interaction'&&e.target_id===q.id&&e.to==='completed'&&e.from==='accepted')?.at;add('live',q.source_id,q.member_id,at)}
+ }
+ const arr=[...records.values()],byMember=new Map();for(let q of arr)byMember.set(q.member_id,(byMember.get(q.member_id)||0)+1);
+ const categories=['onsite','offsite','seasonal','booking','live'].map(kind=>({kind,count:arr.filter(q=>q.kind===kind).length}));
+ const result={windowDays:90,asOf:new Date(nowMs).toISOString(),summary:{completed:arr.length,activeMembers:byMember.size,repeatMembers:[...byMember.values()].filter(n=>n>=2).length,unknownDates:unknown.size,categories}};
+ if(me.role==='member'){let key=b+':'+me.member_id;result.preferences=n.memberPreferences[key]||null;result.preferenceOptions={goals:interactionPolicy.goals,pace:interactionPolicy.pace};result.latest=arr.map(q=>q.at).sort().at(-1)||null;return result}
+ // Only current-venue work is shown. Counts represent outstanding work, not work hours or productivity.
+ const roster=r.staff.filter(s=>s.current_branch_id===b&&(manager||s.staff_id===me.staff_id));
+ const taskRows=roster.map(s=>{let sid=s.staff_id,services=n.services.filter(q=>q.branch_id===b&&q.staff_id===sid&&!closedService(q)),bookings=r.bookings.filter(q=>q.staff_id===sid&&!['cancelled','completed'].includes(q.status)),live=n.contextInteractions.filter(q=>q.branch_id===b&&q.staff_id===sid&&q.kind==='live'&&['requested','accepted'].includes(q.status));return {code:s.code,staff_id:sid,servicePending:services.filter(q=>q.status==='requested').length,serviceOngoing:services.filter(q=>q.status!=='requested').length,bookingPending:bookings.filter(q=>q.assignment_status==='requested').length,booking7:bookings.filter(q=>q.status==='confirmed'&&q.assignment_status==='accepted'&&Date.parse(q.start_at)>=nowMs&&Date.parse(q.start_at)<=until).length,bookingActive:bookings.filter(q=>q.status==='in_progress').length,bookingOverdue:bookings.filter(q=>q.status==='confirmed'&&Date.parse(q.start_at)<nowMs).length,livePending:live.filter(q=>q.status==='requested').length,liveAccepted:live.filter(q=>q.status==='accepted').length}});
+ const keys=['servicePending','serviceOngoing','bookingPending','booking7','bookingActive','bookingOverdue','livePending','liveAccepted'],aggregate=rows=>Object.fromEntries(keys.map(k=>[k,rows.reduce((n,q)=>n+q[k],0)]));
+ result.load={headcount:taskRows.length,...aggregate(taskRows)};
+ if(manager){result.roles=[...new Set(roster.map(s=>s.code))].sort().map(code=>{let rows=taskRows.filter(q=>q.code===code);return {code,headcount:rows.length,...aggregate(rows)}});result.preferenceCounts={optedIn:Object.keys(n.memberPreferences).filter(k=>k.startsWith(b+':')).length};let rosterIds=new Set(roster.map(q=>q.staff_id));result.load.outsideRoster=new Set([...n.services.filter(q=>q.branch_id===b&&!closedService(q)),...r.bookings.filter(q=>!['cancelled','completed'].includes(q.status)),...n.contextInteractions.filter(q=>q.branch_id===b&&q.kind==='live'&&['requested','accepted'].includes(q.status))].map(q=>q.staff_id).filter(id=>id&&!rosterIds.has(id))).size;result.load.unassignedBookings=new Set(r.bookings.filter(q=>!q.staff_id&&!['cancelled','completed'].includes(q.status)).map(q=>q.booking_id)).size;}
+ else delete result.summary;return result;
+}
+function preferencePost(d,me,b,x){
+ role(me,'member');let key=b+':'+me.member_id;
+ if(x.clear===true){delete d.next.memberPreferences[key];event(d,me,b,'member_preferences',me.member_id,'saved','cleared','會員撤回自願偏好');return {}}
+ check(x.ack===true&&interactionPolicy.goals.includes(x.goal)&&interactionPolicy.pace.includes(x.pace),'請確認自願保存有效服務偏好');d.next.memberPreferences[key]={goal:x.goal,pace:x.pace,updated_at:now()};event(d,me,b,'member_preferences',me.member_id,'none','saved','會員自願保存偏好');return {};
+}
 function get(d,me,b,p){
  const n=d.next,prof=me.member_id?memberProfile(d,me.member_id):null;
  if(p==='/benefits'){return {tiers,catalog,privileges,seasons,activeSeasons:seasonInfo(),remaining:memberQuota(d,me),member:prof?.member,upgrades:n.upgrades.filter(q=>me.role==='member'?q.member_id===me.member_id:['admin','reviewer'].includes(me.role)),participated:!!(n.participation[me.member_id]||[]).includes(date()),staff:Object.values(d.branches).flatMap(v=>v.staff).filter(s=>s.current_branch_id===b).map(s=>({staff_id:s.staff_id,name:s.display_name,code:s.code,job:s.job,availability:s.availability})),pointsRule:'每日一次免費安全與服務導覽確認 +1 點；累積完成服務每次 +1 點（每天最多一次）；斗內不計點。級距申請由管理端確認。'}}
@@ -245,5 +271,5 @@ function attachWorkflow(d,me,b,res){
  for(let e of n.events.filter(e=>e.branch_id===b&&(scope||e.actor_id===me.user_id)))res.logs.unshift({type:e.type,id:e.target_id,from_status:e.from,to_status:e.to,actor_id:e.actor_id,actor_role:'示範',changed_at:e.at,reason:e.reason});
  return res;
 }
-return {init,get,post,contextGet,contextPost,bookingContexts,liveCloseContexts,tiers,catalog,status,rules,planning,attachWorkflow,privileges,seasons,seasonInfo,restrictedRoles};
+return {init,get,post,engagement,preferencePost,contextGet,contextPost,bookingContexts,liveCloseContexts,tiers,catalog,status,rules,planning,attachWorkflow,privileges,seasons,seasonInfo,restrictedRoles};
 })();
