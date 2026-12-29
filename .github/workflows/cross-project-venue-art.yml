@@ -21,3 +21,5 @@ jobs:
         run: node v33/dist/ornament-art-check.mjs
       - name: Mobile ornament source contract
         run: node v33/dist/ornament-mobile-check.mjs
+      - name: Ornament accessibility source contract
+        run: node v33/dist/ornament-preview-accessibility.test.mjs
