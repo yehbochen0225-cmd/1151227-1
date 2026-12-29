@@ -71,7 +71,7 @@ let now=()=>new Date().toISOString(),date=()=>new Date().toLocaleDateString('sv-
 function init(d){
  if(!d.next){d.next={services:[],upgrades:[],bio:{},attendance:{},participation:{},plan:{},events:[]};for(let [a,id] of seedMembers){let p=d.profiles[a]||{user_id:302+id,username:'member-'+String(id).padStart(4,'0'),role:'member',member_id:id,home_branch_id:1,staff_id:null,current_branch_id:null,member:{member_id:id,user_id:302+id,home_branch_id:1,display_name:'會員 M'+String(id).padStart(4,'0'),leaderboard_opt_in:0,status:'active'}};p.member.tier_id=id;p.member.tier_name=tiers[id-1].tier_name;p.member.advance_days=tiers[id-1].advance_days;p.member.points=tiers[id-1].points;d.profiles[a]=p}
  }
- d.next.access??=[];d.next.contextInteractions??=[];d.next.memberPreferences??={};for(let br of Object.values(d.branches))for(let person of br.staff)bio(d,person.staff_id);if(!d.profiles.escort){d.profiles.escort={...d.profiles.staff,user_id:15,username:'staff-013',staff_id:13,current_branch_id:1}}d.tiers=tiers;for(let p of Object.values(d.profiles))if(p.role==='member'){let t=tiers[p.member.tier_id-1]||tiers[0];Object.assign(p.member,{tier_name:t.tier_name,advance_days:t.advance_days})}
+ d.next.rightsCases??=[];d.next.access??=[];d.next.contextInteractions??=[];d.next.memberPreferences??={};for(let br of Object.values(d.branches))for(let person of br.staff)bio(d,person.staff_id);if(!d.profiles.escort){d.profiles.escort={...d.profiles.staff,user_id:15,username:'staff-013',staff_id:13,current_branch_id:1}}d.tiers=tiers;for(let p of Object.values(d.profiles))if(p.role==='member'){let t=tiers[p.member.tier_id-1]||tiers[0];Object.assign(p.member,{tier_name:t.tier_name,advance_days:t.advance_days})}
  return d;
 }
 const restrictedRoles={server_room:['R19','R22','R09','R07'],security:['R19','R14','R26'],admin:['R19','R20','R21','R22','R25'],kitchen:['R19','R24']};
@@ -211,6 +211,46 @@ function trainingOutcome(d,t,clock=Date.now()){
   return {kind,beforeCompleted:pre.length,afterCompleted:post.length,beforeSamples:p.length,afterSamples:a.length,comparable,before:comparable?avg(p):null,after:comparable?avg(a):null,delta:comparable?Math.round((avg(a)-avg(p))*100)/100:null};
  });return {anchor,windowDays:30,mature,rows};
 }
+// Non-financial rights cases: private reporter channel, no payment or automatic disciplinary action.
+const rightsCommon=['互動界線與尊重','服務或安全疑慮','管理處置疑義','其他非金流問題'];
+const rightsCategories=me=>me.role==='staff'?[...rightsCommon,'排班與工作安排','工作場所不當對待']:me.role==='member'?[...rightsCommon,'會員服務公平性']:rightsCommon.concat(['排班與工作安排','工作場所不當對待','會員服務公平性']);
+const rightsPrivate=category=>['管理處置疑義','工作場所不當對待'].includes(category);
+const rightsOwn=(me,q)=>me.role===q.reporterRole&&q.reporter===(me.role==='member'?me.member_id:me.staff_id);
+const rightsVisible=(me,q)=>me.role==='reviewer'||me.role==='admin'&&!q.restricted||rightsOwn(me,q);
+const rightsActive=q=>!['closed','withdrawn'].includes(q.status);
+function rightsSources(d,me,b){
+ if(!['member','staff'].includes(me.role))return [];
+ const list=new Map(),add=(kind,id,label)=>list.set(kind+':'+id,{key:kind+':'+id,label:label+' #'+id});
+ for(let q of d.branches[b].bookings.filter(q=>memberOwned(me,q)))add('booking',q.booking_id,'預約');
+ for(let q of d.next.services.filter(q=>q.branch_id===b&&memberOwned(me,q)))add('service',q.id,q.offsite?'公開陪同':q.season?'限定活動':'館內服務');
+ for(let q of d.next.contextInteractions.filter(q=>q.branch_id===b&&q.kind==='live'&&memberOwned(me,q)))add('live',q.id,'直播互動');
+ return [...list.values()].sort((a,z)=>Number(z.key.split(':')[1])-Number(a.key.split(':')[1]));
+}
+function rightsCasesGet(d,me,b){
+ role(me,'member','staff','admin','reviewer');let q=(d.next.rightsCases||[]).filter(q=>q.branch===b&&rightsVisible(me,q));
+ // Case log is visible only in this protected projection, not generic audit feeds.
+ return {categories:rightsCategories(me),sources:rightsSources(d,me,b),cases:q.map(({reporter,proposer,...v})=>v),counts:{open:q.filter(v=>v.status==='open').length,review:q.filter(v=>v.status==='review').length,closed:q.filter(v=>v.status==='closed').length,escalated:q.filter(v=>v.status==='escalated').length,withdrawn:q.filter(v=>v.status==='withdrawn').length}};
+}
+function rightsCasesPost(d,me,b,parts,x){
+ const list=d.next.rightsCases,note=String(x.reason||'').trim();check(note.length>=2&&note.length<=150,'請填寫2–150字示範說明');
+ const stamp=now(),owner=me.role==='member'?me.member_id:me.staff_id;
+ if(parts.length===1){
+  role(me,'member','staff');check(rightsCategories(me).includes(x.category),'請選擇本身適用的非金流問題類型');
+  let source=String(x.source||''),ref=source?rightsSources(d,me,b).find(v=>v.key===source):null;
+  check(!source||ref,'來源必須為本人本館互動');check(source||me.role==='member'||isStaff(d,me.staff_id)?.current_branch_id===b,'一般員工申訴請選擇目前館別');
+  check(!list.some(q=>q.branch===b&&rightsOwn(me,q)&&q.category===x.category&&(q.source?.key||'')===source&&rightsActive(q)),'已有相同未結案，請查閱原案件');
+  let q={id:++d.seq,branch:b,reporter:owner,reporterRole:me.role,category:x.category,restricted:rightsPrivate(x.category)||x.private===true,source:ref||null,reason:note,status:'open',created_at:stamp,updated_at:stamp,history:[{status:'open',role:me.role,at:stamp,note}]};list.unshift(q);d.revision++;return {id:q.id};
+ }
+ let q=list.find(v=>v.id===+parts[1]&&v.branch===b&&rightsVisible(me,v));check(q,'未找到本館授權案件');
+ let act=parts[2],from=q.status;
+ if(act==='propose'){role(me,'admin');check(!q.restricted&&from==='open','此案不可由管理端提出處置');q.proposal=note;q.proposer=me.user_id;q.status='review'}
+ else if(act==='close'||act==='return'){role(me,'reviewer');check(!q.restricted&&from==='review'&&q.proposer!==me.user_id,'須由獨立覆核端處理');q.reviewNote=note;q.status=act==='close'?'closed':'open';if(act==='return'){q.proposal=null;q.proposer=null}}
+ else if(act==='escalate'){role(me,'reviewer');check(q.restricted&&from==='open','限受保護案件記錄轉介');q.status='escalated';q.reviewNote=note}
+ else if(act==='withdraw'){check(rightsOwn(me,q)&&rightsActive(q),'限提出者撤回未結案件');q.status='withdrawn'}
+ else if(act==='reopen'){check(rightsOwn(me,q)&&from==='closed','限提出者重開已覆核案件');check(!list.some(v=>v.id!==q.id&&v.branch===b&&rightsOwn(me,v)&&v.category===q.category&&(v.source?.key||'')===(q.source?.key||'')&&rightsActive(v)),'已有相同未結案');q.status='open';q.proposal=null;q.proposer=null;q.reviewNote=null}
+ else throw Error('未知案件操作');
+ q.updated_at=stamp;q.history.push({from,status:q.status,role:me.role,at:stamp,note});d.revision++;return {id:q.id};
+}
 // Evidence-based engagement: count distinct source interactions, never tips as visits.
 function engagement(d,me,b){
  const manager=['admin','reviewer'].includes(me.role),n=d.next,r=d.branches[b],nowMs=Date.now(),since=nowMs-90*86400000,until=nowMs+7*86400000,records=new Map(),unknown=new Set(),valid=t=>Number.isFinite(Date.parse(t)),inWindow=t=>valid(t)&&Date.parse(t)>=since&&Date.parse(t)<=nowMs;
@@ -336,6 +376,7 @@ function operationalTwin(d,me){
   signal(b,'bookingQuality','預約改善未結案',quality.filter(q=>q.kind==='booking').length,'booking');
   signal(b,'liveQuality','直播改善未結案',quality.filter(q=>q.kind==='live').length,'live');
   signal(b,'transaction','交易疑義尚未結案',caseCount,'tipcases');
+  signal(b,'rights','非金流權益申訴尚未結案',(n.rightsCases||[]).filter(q=>q.branch===b&&rightsVisible(me,q)&&rightsActive(q)).length,'tipcases');
   signal(b,'support','來源館調度待同意或啟動',support,'support');
  }
  return {asOf:stamp.toISOString(),day:today,month,rows,signals};
@@ -407,5 +448,5 @@ function attachWorkflow(d,me,b,res){
  for(let e of n.events.filter(e=>e.branch_id===b&&(scope||e.actor_id===me.user_id)))res.logs.unshift({type:e.type,id:e.target_id,from_status:e.from,to_status:e.to,actor_id:e.actor_id,actor_role:'示範',changed_at:e.at,reason:e.reason});
  return res;
 }
-return {init,get,post,engagement,shiftCoverage,staffTimeStatus,bookingAvailability,shiftAudit,validWindow,timeOverlap,lifecycle,trainingOutcome,operationalTwin,transferBlockers,preferencePost,contextGet,contextPost,bookingContexts,liveCloseContexts,tiers,catalog,status,rules,planning,attachWorkflow,privileges,seasons,seasonInfo,restrictedRoles};
+return {init,get,post,engagement,rightsCasesGet,rightsCasesPost,shiftCoverage,staffTimeStatus,bookingAvailability,shiftAudit,validWindow,timeOverlap,lifecycle,trainingOutcome,operationalTwin,transferBlockers,preferencePost,contextGet,contextPost,bookingContexts,liveCloseContexts,tiers,catalog,status,rules,planning,attachWorkflow,privileges,seasons,seasonInfo,restrictedRoles};
 })();

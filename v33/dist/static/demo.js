@@ -38,6 +38,7 @@ window.fetch=async (url,opt={})=>{
  else if(p==='/floorplan')res=window.VenueFacility.get(d,me,b);
  else if(['/benefits','/services','/identity','/planning','/access'].includes(p))res=window.VenueNext.get(d,me,b,p);
  else if(p==='/workflow')res=window.VenueNext.attachWorkflow(d,me,b,window.VenueOps.workflow(d,me,b));
+ else if(p==='/rights-cases')res=window.VenueNext.rightsCasesGet(d,me,b);
  else if(p==='/support-cases')res=window.VenueOps.supportCases(d,me,b);
  else if(p==='/payroll')res=window.VenueOps.payrollGet(d,me,b,u.searchParams.get('period')||undefined);
  else if(p==='/auth/me')res=me;
@@ -75,6 +76,7 @@ window.fetch=async (url,opt={})=>{
  else if(['benefits','services','identity','planning','access'].includes(parts[0]))res=window.VenueNext.post(d,me,b,parts,x);
  else if(p==='/member-preferences')res=window.VenueNext.preferencePost(d,me,b,x);
  else if(parts[0]==='context-interactions')res=window.VenueNext.contextPost(d,me,b,parts,x);
+ else if(parts[0]==='rights-cases')res=window.VenueNext.rightsCasesPost(d,me,b,parts,x);
  else if(parts[0]==='support-cases')res=window.VenueOps.casePost(d,me,b,parts,x,check,log,newId,now);
  else if(parts[0]==='payroll'){res=window.VenueOps.payrollPost(d,me,b,x,parts,check,log,newId,now)}
  else if(p==='/members/me/leaderboard'){role('member');me.member.leaderboard_opt_in=+x.opt_in;log(b,'privacy.changed','members',me.member_id)}
