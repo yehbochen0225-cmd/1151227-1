@@ -1,0 +1,19 @@
+name: VenueOS Ornament Lab
+on:
+  push:
+    branches: [feature/cross-project-design-lab-20261230]
+  workflow_dispatch:
+jobs:
+  ornament-regression:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Ornament source checks
+        run: node v33/dist/ornament-lab-check.mjs
+      - name: Six-tier source checks
+        run: node v33/dist/ornament-tiers-check.mjs
