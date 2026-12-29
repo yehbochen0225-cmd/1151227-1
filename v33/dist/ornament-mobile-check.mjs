@@ -1,0 +1,10 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+const html=readFileSync(new URL('./ornament-tiers-preview.html',import.meta.url),'utf8');
+const css=readFileSync(new URL('./static/ornament-design-tokens.css',import.meta.url),'utf8');
+assert.match(html,/name="viewport"/);
+assert.match(html,/ornament-design-tokens\.css/);
+assert.match(html,/ornament-flourish\.svg/);
+assert.match(css,/@media\(max-width:480px\)/);
+assert.match(css,/\.venue-art/);
+console.log('Mobile ornament source contract passed; browser visual QA still required.');
