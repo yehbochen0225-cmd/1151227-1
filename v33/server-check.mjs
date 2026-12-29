@@ -225,6 +225,24 @@ try{
  await login('worker',ts.id);assert.ok((await api('/enterprise')).training.find(q=>q.id===train.id).outcome);await login('worker',ts.id===1?2:1);assert.ok(!(await api('/enterprise')).training.some(q=>q.id===train.id));await login('member');assert.equal((await api('/enterprise')).training.length,0);
  console.log('V3.7.0 intake cohort, distinct booking, member privacy, no support inflation, training sample gate and read-only API PASS');
  }
+ { // V3.8 reservation and published shift consistency
+ await login('admin');let raw=JSON.parse(sqlite.prepare('SELECT payload FROM venue_state').get().payload),sid=raw.branches[1].staff.find(s=>s.staff_id>30&&!raw.branches[1].bookings.some(q=>q.staff_id===s.staff_id&&!['cancelled','completed'].includes(q.status))&&!raw.branches[1].shifts.some(q=>q.staff_id===s.staff_id)&&!raw.branches[1].support.some(q=>q.staff_id===s.staff_id&&['requested','accepted','active'].includes(q.status))).staff_id;
+ let day=new Date(Date.now()+2*86400000).toLocaleDateString('sv-SE',{timeZone:'Asia/Taipei'}),at=h=>day+'T'+h+':00:00+08:00',a=at('14'),z=at('15');
+ await login('member');let rooms=(await api('/rooms')).filter(q=>q.status==='available'),room=rooms[0];assert.ok(room);
+ let preview=(start,end,roomId=room.room_id)=>api('/booking-availability?'+new URLSearchParams({room_id:String(roomId),start_at:start,end_at:end}));
+ let rev=sqlite.prepare('SELECT version FROM venue_state').get().version,p=await preview(a,z);assert.equal(p.roomAvailable,true);assert.equal(p.staff.find(q=>q.staff_id===sid).status,'unknown');assert.deepEqual(Object.keys(p.staff[0]).sort(),['staff_id','status']);assert.equal(sqlite.prepare('SELECT version FROM venue_state').get().version,rev);
+ await assert.rejects(api('/shift-coverage'),/無權/);
+ await api('/bookings',{room_id:room.room_id,staff_ids:[sid],start_at:a,end_at:z});let bid=(await api('/bookings')).find(q=>q.staff_id===sid&&q.start_at===a).booking_id;
+ assert.equal((await preview(a,z)).roomAvailable,false);assert.equal((await preview(a,z)).staff.find(q=>q.staff_id===sid).status,'conflict');
+ await login('admin');await assert.rejects(api('/shifts',{staff_id:sid,start_at:at('16'),end_at:at('17')}),/未結會員預約/);
+ await api('/shifts',{staff_id:sid,start_at:at('13'),end_at:at('16')});let shift=(await api('/shifts')).find(q=>q.staff_id===sid);assert.ok(shift);let coverage=await api('/shift-coverage');assert.equal(coverage.rows.find(q=>q.booking_id===bid).status,'covered');assert.equal(coverage.rows.find(q=>q.booking_id===bid).member_id,undefined);
+ await assert.rejects(api('/shifts/'+shift.shift_id+'/cancel',{}),/失去班表覆蓋/);
+ await assert.rejects(api('/shifts/'+shift.shift_id+'/cancel',{branch_id:2}),/館別/);
+ await login('worker',sid);assert.equal((await api('/shift-coverage')).rows.find(q=>q.booking_id===bid).status,'covered');await api('/bookings/'+bid+'/respond',{decision:'accept'});await login('worker',1);assert.ok(!(await api('/shift-coverage')).rows.some(q=>q.booking_id===bid));
+ await login('member');await assert.rejects(api('/bookings/'+bid+'/move',{start_at:at('17'),end_at:at('18')}),/班表/);assert.equal((await preview(at('17'),at('18'))).staff.find(q=>q.staff_id===sid).status,'conflict');assert.equal((await preview(at('15'),at('16'))).staff.find(q=>q.staff_id===sid).status,'covered');
+ await api('/bookings/'+bid+'/cancel',{});await login('admin');await assert.rejects(api('/support',{staff_id:sid,to_branch:2,reason:'示範調度'}),/未結班別/);await api('/shifts/'+shift.shift_id+'/cancel',{});assert.equal((await api('/shifts')).find(q=>q.shift_id===shift.shift_id).status,'cancelled');
+ await login('member');assert.equal((await preview(a,z)).staff.find(q=>q.staff_id===sid).status,'unknown');console.log('V3.8.0 preview privacy/read-only, unknown vs covered, booking/shift overlap, cancel/rebook/transfer guards and staff scope PASS');
+ }
  // query actual stored SQLite state, not browser objects
  let row=sqlite.prepare('SELECT version,payload FROM venue_state').get();let state=JSON.parse(row.payload);assert.equal(state.next.services.find(q=>q.id===id).status,'completed');assert.equal(state.next.services.find(q=>q.id===cid).status,'completed');assert.equal(state.next.services.find(q=>q.id===oid).status,'cancelled');assert.equal(state.next.access[0].status,'closed');assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM venue_state_events WHERE target_id=? AND event_type='access'").get(pid).n,5);assert.ok(sqlite.prepare("SELECT COUNT(*) n FROM venue_state_events WHERE target_id=? AND event_type='service_orders'").get(id).n>=5);
  assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM venue_branch_records WHERE collection='assets'").get().n,240);

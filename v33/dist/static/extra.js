@@ -90,12 +90,12 @@ setInterval(async()=>{
 },500)
 setInterval(()=>document.querySelectorAll('[data-deadline]').forEach(el=>{let n=Math.max(0,Math.ceil((new Date(el.dataset.deadline)-Date.now())/1000));el.textContent=Math.floor(n/60)+':'+String(n%60).padStart(2,'0')}),1000)
 async function shiftPage(){
- let ss=await get('/shifts'),html=''
+ let [ss,audit]=await Promise.all([get('/shifts'),get('/shift-coverage')]),html=''
  if(me.role==='admin'){
  let staff=await get('/staff')
  html=card('新增班別',form('shiftForm',field('在館員工','<select id="shiftStaff">'+staffOptions(staff).replace(/<option[^>]*>[^<]*<\/option>/,'')+'</select>')+'<div class="form-grid">'+field('開始','<input required type="datetime-local" id="sFrom">')+field('結束','<input required type="datetime-local" id="sTo">')+'</div>','newShift()','新增班別'))
  }
- return html+card('已排班別',table(['員工','開始','結束','狀態','操作'],ss.map(s=>[esc(s.display_name),local(s.shift_start),local(s.shift_end),pill(s.status),me.role==='admin'&&s.status==='scheduled'?btn('取消班別',`mutate('/shifts/${s.shift_id}/cancel')`):'—'])))
+ return html+card('預約與班表核對','<p class="muted">依本館尚未結束的指定員工預約核對。沒有當日已排班別視為待確認，而非可用人力；有班表則須完整覆蓋，取消班別不得使已覆蓋預約失去保障。</p><div class="cards">'+metric('班表覆蓋',audit.covered)+metric('班表待確認',audit.unknown)+metric('時段衝突',audit.conflict)+'</div>'+table(['預約編號','員工','時段','班表核對'],audit.rows.map(q=>['#'+q.booking_id,esc(q.staff),local(q.start_at)+' ～ '+local(q.end_at),({covered:'已覆蓋',unknown:'待確認',conflict:'衝突'})[q.status]]))+btn('查看原預約工作台',"go('booking')"))+card('已排班別',table(['員工','開始','結束','狀態','操作'],ss.map(s=>[esc(s.display_name),local(s.shift_start),local(s.shift_end),pill(s.status),me.role==='admin'&&s.status==='scheduled'?btn('取消班別',`mutate('/shifts/${s.shift_id}/cancel')`):'—'])))
 }
 function newShift(){mutate('/shifts',{branch_id:branch,staff_id:+$('shiftStaff').value,start_at:new Date($('sFrom').value).toISOString(),end_at:new Date($('sTo').value).toISOString()})}
 async function expensesPage(){

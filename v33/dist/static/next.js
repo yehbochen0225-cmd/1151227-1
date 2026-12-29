@@ -340,9 +340,49 @@ function operationalTwin(d,me){
  }
  return {asOf:stamp.toISOString(),day:today,month,rows,signals};
 }
+// Scheduling checks are shared by preview and mutation. Taiwan calendar day determines published coverage.
+const shiftDayStart=t=>Math.floor((t+28800000)/86400000)*86400000-28800000;
+const validWindow=(start,end)=>Number.isFinite(Date.parse(start))&&Number.isFinite(Date.parse(end))&&Date.parse(end)>Date.parse(start);
+const timeOverlap=(a,z,b,y)=>Date.parse(a)<Date.parse(y)&&Date.parse(z)>Date.parse(b);
+const pendingBooking=q=>!['cancelled','completed'].includes(q.status);
+function shiftCoverage(d,sid,b,start,end,{excludeShift=null,added=null}={}){
+ const a=Date.parse(start),z=Date.parse(end);
+ if(!validWindow(start,end))return 'conflict';
+ const first=shiftDayStart(a),last=shiftDayStart(z-1)+86400000;
+ const shifts=Object.entries(d.branches).flatMap(([bb,r])=>r.shifts.filter(q=>q.staff_id===sid&&q.status==='scheduled'&&q.shift_id!==excludeShift).map(q=>({...q,branch:+bb})));
+ if(added)shifts.push(added);
+ const dayShifts=shifts.filter(q=>Date.parse(q.shift_start)<last&&Date.parse(q.shift_end)>first);
+ if(!dayShifts.length)return 'unknown';
+ // Explicit other-venue duty overlaps are never bookable, even with legacy conflicting data.
+ if(dayShifts.some(q=>q.branch!==b&&timeOverlap(q.shift_start,q.shift_end,start,end)))return 'conflict';
+ let cursor=a;
+ for(let q of dayShifts.filter(q=>q.branch===b).sort((x,y)=>Date.parse(x.shift_start)-Date.parse(y.shift_start))){
+  let from=Date.parse(q.shift_start),to=Date.parse(q.shift_end);
+  if(from<=cursor&&to>cursor)cursor=to;if(cursor>=z)return 'covered';
+ }
+ return 'conflict';
+}
+function staffTimeStatus(d,sid,b,start,end,excludeBooking=null){
+ let s=isStaff(d,sid);if(!s||s.current_branch_id!==b)return 'conflict';
+ if(Object.values(d.branches).some(r=>r.bookings.some(q=>q.staff_id===sid&&q.booking_id!==excludeBooking&&pendingBooking(q)&&timeOverlap(q.start_at,q.end_at,start,end))))return 'conflict';
+ return shiftCoverage(d,sid,b,start,end);
+}
+function bookingAvailability(d,me,b,query){
+ role(me,'member','admin','reviewer');let start=query.get('start_at'),end=query.get('end_at'),room=+query.get('room_id'),r=d.branches[b];
+ check(validWindow(start,end)&&Date.parse(start)>Date.now(),'請先選擇有效的未來時段');
+ if(me.role==='member')check(Date.parse(start)<Date.now()+me.member.advance_days*86400000,'超出會員可預約天數');
+ let selected=r.rooms.find(q=>q.room_id===room&&['vip_suite','bar'].includes(q.room_type));check(selected,'場地不存在');
+ const roomAvailable=selected.status==='available'&&!r.bookings.some(q=>q.room_id===room&&pendingBooking(q)&&timeOverlap(q.start_at,q.end_at,start,end));
+ return {roomAvailable,staff:r.staff.filter(s=>s.current_branch_id===b).map(s=>({staff_id:s.staff_id,status:staffTimeStatus(d,s.staff_id,b,start,end)}))};
+}
+function shiftAudit(d,me,b){
+ role(me,'admin','reviewer','staff');const r=d.branches[b],nowMs=Date.now(),rows=r.bookings.filter(q=>q.staff_id&&pendingBooking(q)&&Date.parse(q.end_at)>nowMs&&(me.role!=='staff'||me.staff_id===q.staff_id)).map(q=>({booking_id:q.booking_id,staff_id:q.staff_id,staff:q.staff,start_at:q.start_at,end_at:q.end_at,status:staffTimeStatus(d,q.staff_id,b,q.start_at,q.end_at,q.booking_id)}));
+ return {rows,covered:rows.filter(q=>q.status==='covered').length,unknown:rows.filter(q=>q.status==='unknown').length,conflict:rows.filter(q=>q.status==='conflict').length};
+}
 // Recheck outstanding obligations when proposing, activating and returning.
 function transferBlockers(d,sid,b){
  const r=d.branches[b],n=d.next,block=[];
+ if(r.shifts.some(q=>q.staff_id===sid&&q.status==='scheduled'&&Date.parse(q.shift_end)>Date.now()))block.push('未結班別');
  if(n.access.some(q=>q.staff_id===sid&&['requested','approved','entered','exited'].includes(q.status)))block.push('未結機房許可');
  if(n.services.some(q=>q.staff_id===sid&&!closedService(q)))block.push('未結服務');
  if(r.bookings.some(q=>q.staff_id===sid&&!['cancelled','completed'].includes(q.status)))block.push('未結預約');
@@ -367,5 +407,5 @@ function attachWorkflow(d,me,b,res){
  for(let e of n.events.filter(e=>e.branch_id===b&&(scope||e.actor_id===me.user_id)))res.logs.unshift({type:e.type,id:e.target_id,from_status:e.from,to_status:e.to,actor_id:e.actor_id,actor_role:'示範',changed_at:e.at,reason:e.reason});
  return res;
 }
-return {init,get,post,engagement,lifecycle,trainingOutcome,operationalTwin,transferBlockers,preferencePost,contextGet,contextPost,bookingContexts,liveCloseContexts,tiers,catalog,status,rules,planning,attachWorkflow,privileges,seasons,seasonInfo,restrictedRoles};
+return {init,get,post,engagement,shiftCoverage,staffTimeStatus,bookingAvailability,shiftAudit,validWindow,timeOverlap,lifecycle,trainingOutcome,operationalTwin,transferBlockers,preferencePost,contextGet,contextPost,bookingContexts,liveCloseContexts,tiers,catalog,status,rules,planning,attachWorkflow,privileges,seasons,seasonInfo,restrictedRoles};
 })();
