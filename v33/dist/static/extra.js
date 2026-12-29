@@ -98,12 +98,20 @@ async function shiftPage(){
  return html+card('預約與班表核對','<p class="muted">依本館尚未結束的指定員工預約核對。沒有當日已排班別視為待確認，而非可用人力；有班表則須完整覆蓋，取消班別不得使已覆蓋預約失去保障。</p><div class="cards">'+metric('班表覆蓋',audit.covered)+metric('班表待確認',audit.unknown)+metric('時段衝突',audit.conflict)+'</div>'+table(['預約編號','員工','時段','班表核對'],audit.rows.map(q=>['#'+q.booking_id,esc(q.staff),local(q.start_at)+' ～ '+local(q.end_at),({covered:'已覆蓋',unknown:'待確認',conflict:'衝突'})[q.status]]))+btn('查看原預約工作台',"go('booking')"))+card('已排班別',table(['員工','開始','結束','狀態','操作'],ss.map(s=>[esc(s.display_name),local(s.shift_start),local(s.shift_end),pill(s.status),me.role==='admin'&&s.status==='scheduled'?btn('取消班別',`mutate('/shifts/${s.shift_id}/cancel')`):'—'])))
 }
 function newShift(){mutate('/shifts',{branch_id:branch,staff_id:+$('shiftStaff').value,start_at:new Date($('sFrom').value).toISOString(),end_at:new Date($('sTo').value).toISOString()})}
+let reconcilePeriod='';
+async function financeReconcilePanel(){
+ let d=await api('/finance-reconcile'+(reconcilePeriod?'?period='+encodeURIComponent(reconcilePeriod):''));reconcilePeriod=d.period;
+ let sum=k=>d.rows.reduce((n,q)=>n+k(q),0),basis={published_provisional:'已發布暫結',published_final:'已發布期末批次',current_policy_estimate:'現行政策試算'};
+ let route=(b,p,label)=>menus[me.role].some(q=>q[0]===p)?btn(label,`openTwinSource(${b},'${p}')`):'—';
+ return card('三館月度勾稽 · 示範帳本','<div class="form-grid">'+field('統計月份','<input id="reconcileMonth" type="month" max="'+esc(d.currentPeriod)+'" value="'+esc(d.period)+'" onchange="chooseReconcileMonth()">')+'</div><div class="cards">'+metric('公司淨支持',fmt(sum(q=>q.tx.company)))+metric('規畫準備金後',fmt(sum(q=>q.available)))+metric('薪酬基準及核准非人事支出',fmt(sum(q=>q.payroll.total+q.expenses.approvedOther)))+metric('勾稽差額（非正式損益）',fmt(sum(q=>q.comparison)))+'</div><p class="muted">支持以交易館別與退款發生月份歸屬，薪酬以原薪資館別歸屬。正數公司淨支持提5%規畫準備金，沒有實際提存；支出依核准日期，待覆核依登錄日期。薪酬為完整月份基準，不是實際支付；核准人事憑證另列，避免與薪酬重複相加。未計入未登錄費用、稅費、雇主成本、未重分類人事憑證等，不可視為實際損益或現金。</p>'+table(['場館','淨支持總額','員工直接／公司代收','公司淨份額','薪酬基準（固定＋三節）','核准非人事支出','核准人事憑證（另列）','待覆核支出','勾稽差額'],d.rows.map(q=>[branchName(q.b),fmt(q.tx.gross),fmt(q.tx.direct)+' / '+fmt(q.tx.custody),fmt(q.tx.company),fmt(q.payroll.total)+'<div class="muted">'+basis[q.payroll.kind]+(q.payroll.id?' #'+q.payroll.id:'')+'</div>',fmt(q.expenses.approvedOther),fmt(q.expenses.approvedPersonnel),fmt(q.expenses.pending),fmt(q.comparison)]))+ '<details class="pay-details"><summary>來源核對及待補資料</summary>'+table(['館別','未具日期支出（跨期）','無效金額筆數','來源工作台'],d.rows.map(q=>[branchName(q.b),q.expenses.undated+' 筆 · '+fmt(q.expenses.undatedAmount),q.expenses.invalid,route(q.b,'history','交易')+' '+route(q.b,'payroll','薪資')+' '+route(q.b,'expense','支出')]))+'</details>');
+}
+function chooseReconcileMonth(){let v=$('reconcileMonth').value;if(v){reconcilePeriod=v;go('finance')}}
 async function expensesPage(){
  let [items,finance]=await Promise.all([get('/expenses'),get('/settlements')]),html=''
  if(me.role==='admin')html=card('登錄支出',form('costForm',field('預算科目','<select id="cat">'+finance.planned.map(c=>'<option value="'+esc(c.code)+'">'+esc(c.name)+'</option>').join('')+'</select>')+field('示範憑證編號','<input id="refNo" required maxlength="80">')+field('支出金額（元）','<input type="number" required min="1" id="cost">'),'addCost()','送交財務覆核'))
- return html+card('憑證明細',table(['憑證編號','科目','金額','狀態','操作'],items.map(e=>[esc(e.evidence_ref),esc(e.name),fmt(e.amount_minor),pill(e.status),me.role==='reviewer'&&e.status==='pending'?btn('核准',`verifyCost(${e.id},'approved')`)+btn('退回',`verifyCost(${e.id},'rejected')`):'—'])))
+ return html+card('憑證明細',table(['憑證編號','科目','金額','登錄／覆核時間','狀態','操作'],items.map(e=>[esc(e.evidence_ref),esc(e.name),fmt(e.amount_minor),local(e.created_at)+' / '+local(e.reviewed_at),pill(e.status),me.role==='reviewer'&&e.status==='pending'?btn('核准',`verifyCost(${e.id},'approved')`)+btn('退回',`verifyCost(${e.id},'rejected')`):'—'])))
 }
-function addCost(){mutate('/expenses',{category:$('cat').value,branch_id:branch,evidence_ref:$('refNo').value,amount_minor:+$('cost').value*100})}
+function addCost(){mutate('/expenses',{category:$('cat').value,branch_id:branch,evidence_ref:$('refNo').value,amount_minor:Math.round(Number($('cost').value)*100)})}
 function verifyCost(i,action){mutate('/expenses/'+i+'/review',{action})}
 function closeCase(i){let reason=prompt('調查結果與處理方式');if(reason)mutate('/risk/'+i+'/resolve',{reason})}
 let bookingTipId=null;

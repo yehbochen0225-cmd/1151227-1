@@ -97,6 +97,32 @@ function payrollPost(d,me,b,x,parts,check,log,newId,now){
  if(['approve','publish'].includes(action)&&q.snapshot_at){const fresh=planned(d,b).map(r=>monthly(r,q.period,tipEvents(d)));check(JSON.stringify(fresh)===JSON.stringify(q.rows),'薪資快照已異動，請先退回或重建試算')}
  q.status=t[1];q.updated_at=now();q.reason=x.reason;if(me.role==='reviewer')q.reviewer_id=me.user_id;log(q.branch_id,'payroll.'+action,'payroll',q.id);return {id:q.id}
 }
+// Read-only monthly reconciliation. Minor units everywhere; payroll is home-branch, tips transaction-branch.
+function financeReconcile(d,me,month=period()){
+ if(!['admin','reviewer'].includes(me.role))throw Error('此角色無權操作');
+ if(!/^20\d{2}-(0[1-9]|1[0-2])$/.test(month)||month>period())throw Error('月份格式錯誤');
+ const today=day(new Date()),inMonth=v=>typeof v==='string'&&v.slice(0,7)===month&&v<=today,validDate=v=>Number.isFinite(Date.parse(v)),dateOf=v=>validDate(v)?day(v):null,ev=tipEvents(d),out=[];
+ for(const [bb,r] of Object.entries(d.branches)){
+  const b=+bb,tx=sums(ev.filter(q=>q.branch===b&&inMonth(q.date))),reserve=Math.floor(Math.max(0,tx.company)*.05),available=tx.company-reserve;
+  const batches=d.payroll.filter(q=>q.branch_id===b&&q.period===month&&q.status==='published'&&Number.isSafeInteger(q.summary?.fixed)&&q.summary.fixed>=0&&Number.isSafeInteger(q.summary?.festivalBonus)&&q.summary.festivalBonus>=0).sort((a,z)=>Number(!!a.summary.provisional)-Number(!!z.summary.provisional)||Date.parse(z.updated_at)-Date.parse(a.updated_at)||z.id-a.id);
+  const run=batches[0],baseline=planned(d,b),fixed=(run?run.summary.fixed:baseline.reduce((a,q)=>a+q.fixed,0))*100,bonus=(run?run.summary.festivalBonus:baseline.reduce((a,q)=>a+festival(q,month),0))*100;
+  const payroll={kind:run?(run.summary.provisional?'published_provisional':'published_final'):'current_policy_estimate',id:run?.id||null,fixed,bonus,total:fixed+bonus};
+  const expenses={approvedOther:0,approvedPersonnel:0,approvedCount:0,pending:0,pendingCount:0,undated:0,undatedAmount:0,invalid:0,rows:[]};
+  for(let q of r.expenses){
+   if(!['approved','pending'].includes(q.status))continue;
+   if(!Number.isSafeInteger(q.amount_minor)||q.amount_minor<=0){expenses.invalid++;continue}
+   let time=q.status==='approved'?(q.reviewed_at||d.flow_logs.find(l=>l.type==='expenses'&&l.id===q.id&&l.branch===b&&l.to_status==='approved')?.changed_at):(q.created_at||d.flow_logs.find(l=>l.type==='expenses'&&l.id===q.id&&l.branch===b&&l.from_status==='created')?.changed_at);
+   let date=dateOf(time);
+   if(!date){expenses.undated++;expenses.undatedAmount+=q.amount_minor;continue}if(!inMonth(date))continue;
+   if(q.status==='pending'){expenses.pending+=q.amount_minor;expenses.pendingCount++}else{expenses.approvedCount++;expenses[q.category==='payroll'?'approvedPersonnel':'approvedOther']+=q.amount_minor}
+   expenses.rows.push({id:q.id,category:q.category,status:q.status,amount:q.amount_minor,date});
+  }
+  // Payroll-category vouchers may overlap payroll baseline; never add them twice.
+  const comparison=available-payroll.total-expenses.approvedOther;
+  out.push({b,tx,reserve,available,payroll,expenses,comparison});
+ }
+ return {period:month,today,currentPeriod:period(),rows:out};
+}
 const caseTypes=['重複交易','對象錯誤','金額或分帳疑義','未完成服務','強迫或不當索取','互動或安全疑慮','退款進度','其他'];
 function supportCases(d,me,b){let all=d.tipCases||[],manager=['admin','reviewer'].includes(me.role);return {types:caseTypes,cases:all.filter(q=>q.branch===b&&(manager||(me.role==='member'?q.member===me.member_id:me.role==='staff'&&q.staff===me.staff_id))).map(q=>{let own=q.actor===me.user_id;return {...q,category:manager||own?q.category:'交易疑義（已受理）',reason:manager||own?q.reason:'已交由管理端處理',resolution:manager||own?q.resolution:(q.status==='closed'?'已完成獨立覆核':undefined),reviewNote:manager||own?q.reviewNote:undefined,member:undefined,staff:undefined,actor:undefined}})}}
 function casePost(d,me,b,parts,x,check,log,newId,now){
@@ -113,5 +139,5 @@ function workflow(d,me,b){const branch=d.branches[b],ss=Object.values(snapshot(d
  else if(me.role==='staff'){let id=me.staff_id;scoped=ss.filter(v=>v.type==='bookings'&&branch.bookings.some(q=>q.booking_id===v.id&&q.staff_id===id)||v.type==='maintenance'&&branch.maintenance.some(q=>q.id===v.id&&(q.assignee_id===id||q.reporter_user_id===me.user_id))||v.type==='support'&&v.owner_id===id||v.type==='shifts'&&v.owner_id===id||v.type==='sessions'&&v.owner_id===id||v.type==='contests'&&d.live.contests.some(q=>q.id===v.id&&q.entries.some(e=>e.host_id===id)));}
  let counts={};for(const v of scoped){let k=v.type;counts[k]??={};counts[k][v.status]=(counts[k][v.status]||0)+1}const cases=scoped.filter(v=>!['assets','rooms','tips'].includes(v.type)).map(v=>{const latest=d.flow_logs.find(l=>l.type===v.type&&l.id===v.id);return {...v,updated_at:latest?.changed_at||v.updated_at}});return {rules,counts,cases,logs:visibleLogs(d,me,b),kinds}}
 
-return {init,period,policies,rules,labels,kinds,snapshot,history,payrollGet,payrollPost,workflow,summary,tipEvents,payDate,supportCases,casePost};
+return {init,period,financeReconcile,policies,rules,labels,kinds,snapshot,history,payrollGet,payrollPost,workflow,summary,tipEvents,payDate,supportCases,casePost};
 })();
