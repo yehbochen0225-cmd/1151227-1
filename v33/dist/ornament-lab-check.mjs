@@ -1,0 +1,10 @@
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+const css=readFileSync(new URL("./static/ornament-lab.css",import.meta.url),"utf8");
+const html=readFileSync(new URL("./ornament-lab-preview.html",import.meta.url),"utf8");
+assert.match(css,/\.venue-art/);
+assert.match(css,/prefers-reduced-motion/);
+assert.match(css,/forced-colors/);
+assert.match(html,/ornament-lab\.css/);
+assert.match(html,/role="status"/);
+console.log("VenueOS ornament lab static checks passed");
