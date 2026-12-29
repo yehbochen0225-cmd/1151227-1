@@ -1,0 +1,7 @@
+/* Opt-in design tokens: member-facing ornament concepts, not payroll or admin global styling. */
+.venue-art{--ornament-radius:12px;--ornament-space:20px;--ornament-metal:#b99a62;--ornament-contrast:#f1e8d8}
+.venue-art .ornament-panel{border-radius:var(--ornament-radius)}
+.venue-art .ornament-eyebrow{color:var(--ornament-gold);font-size:.78rem;letter-spacing:.12em;text-transform:uppercase}
+.venue-art .ornament-heading{font-family:Georgia,'Noto Serif TC',serif;line-height:1.3;letter-spacing:.015em}
+.venue-art .ornament-flourish{display:block;width:min(100%,640px);height:42px;object-fit:contain;margin:12px auto}
+@media(max-width:480px){.venue-art .ornament-panel{padding:18px}.venue-art .ornament-flourish{height:30px}}
