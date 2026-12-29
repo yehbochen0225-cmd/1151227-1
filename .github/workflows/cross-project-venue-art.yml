@@ -17,3 +17,5 @@ jobs:
         run: node v33/dist/ornament-lab-check.mjs
       - name: Six-tier source checks
         run: node v33/dist/ornament-tiers-check.mjs
+      - name: Original SVG and preview integration
+        run: node v33/dist/ornament-art-check.mjs
