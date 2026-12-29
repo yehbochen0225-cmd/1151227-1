@@ -1,0 +1,13 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+const html=readFileSync(new URL('./ornament-tiers-preview.html',import.meta.url),'utf8');
+const base=readFileSync(new URL('./static/ornament-lab.css',import.meta.url),'utf8');
+const extra=readFileSync(new URL('./static/ornament-preview-enhancement.css',import.meta.url),'utf8');
+assert.match(html,/lang="zh-Hant"/);
+assert.match(html,/name="viewport"/);
+assert.match(html,/ornament-flourish\.svg" alt="" aria-hidden="true"/);
+assert.match(base,/prefers-reduced-motion/);
+assert.match(base,/forced-colors/);
+assert.match(extra,/ornament-corners\.svg/);
+assert.equal((html.match(/class="ornament-panel tier-/g)||[]).length,6);
+console.log('VenueOS ornament source accessibility contract passed; contrast and zoom require browser testing.');
