@@ -165,6 +165,52 @@ function contextPost(d,me,b,parts,x){
  if(['accept','decline'].includes(act)){role(me,'staff');check(q.kind==='live'&&q.status==='requested'&&d.live.sessions.some(s=>s.id===q.source_id&&s.status==='live'),'非待確認直播互動');let from=q.status;q.status=act==='accept'?'accepted':'declined';contextEvent(d,me,q,from,q.status,act==='accept'?'主播同意示範互動':'主播自願婉拒');return {}}
  return feedbackAction(d,me,q,act,x);
 }
+// Lifecycle is derived from real demo source records, not tips or inferred contact events.
+const interactionKinds=['onsite','offsite','seasonal','booking','live'];
+const kindOf=q=>q.kind||(q.season?'seasonal':q.offsite?'offsite':'onsite');
+const stampValue=t=>t&&Number.isFinite(Date.parse(t))?Date.parse(t):NaN;
+function completionEvidence(d,q){
+ if(q.status!=='completed')return null;
+ const n=d.next;
+ if(q.kind==='booking'){let b=d.branches[q.branch_id].bookings.find(v=>v.booking_id===q.source_id&&v.staff_id===q.staff_id&&v.member_id===q.member_id&&v.status==='completed'&&v.assignment_status==='accepted');return b?(b.completed_at||d.flow_logs.find(e=>e.type==='bookings'&&e.branch===q.branch_id&&e.id===q.source_id&&e.to_status==='completed'&&e.from_status==='in_progress')?.changed_at||null):null;}
+ return n.events.find(e=>e.branch_id===q.branch_id&&e.target_id===q.id&&e.type===(q.kind==='live'?'context_interaction':'service_orders')&&e.to==='completed'&&(q.kind!=='live'||e.from==='accepted'))?.at||null;
+}
+function lifecycle(d,me,b,clock=Date.now()){
+ role(me,'member','admin','reviewer');const member=me.role==='member',r=d.branches[b],n=d.next,rows=[],cut=clock-90*86400000;
+ const own=q=>!member||q.member_id===me.member_id,within=t=>{let v=stampValue(t);return v>=cut&&v<=clock};
+ const add=(kind,ref,mid,at,status,feedback)=>rows.push({kind,ref,member_id:mid,at:at||null,status,feedbackUnits:feedback.length,memberFeedback:feedback.filter(q=>q.feedback?.member).length,staffFeedback:feedback.filter(q=>q.feedback?.staff).length,improvements:feedback.filter(q=>q.improvement).length,improvementsClosed:feedback.filter(q=>q.improvement?.status==='closed').length});
+ for(let q of n.services.filter(q=>q.branch_id===b&&own(q)))add(kindOf(q),q.id,q.member_id,q.created_at,q.status,closedService(q)?[q]:[]);
+ for(let q of n.contextInteractions.filter(q=>q.branch_id===b&&q.kind==='live'&&own(q)))add('live',q.source_id,q.member_id,q.created_at,q.status,closedService(q)?[q]:[]);
+ const bookings=new Map();for(let q of r.bookings.filter(own)){let key=q.booking_id+':'+q.member_id;if(!bookings.has(key))bookings.set(key,[]);bookings.get(key).push(q)}
+ for(let group of bookings.values()){
+  let q=group[0],created=q.created_at||d.flow_logs.find(e=>e.branch===b&&e.type==='bookings'&&e.id===q.booking_id&&e.from_status==='created')?.changed_at||r['audit-logs'].find(e=>e.action_code==='booking.created'&&e.target_pk===q.booking_id)?.created_at||(q.payment_id&&!r.bookings.some(a=>a.payment_id===q.payment_id&&a.booking_id!==q.booking_id)?r.payments.find(p=>p.payment_id===q.payment_id&&p.member_id===q.member_id&&p.channel_type==='deposit')?.created_at:null);
+  let feedback=n.contextInteractions.filter(v=>v.kind==='booking'&&v.branch_id===b&&v.source_id===q.booking_id&&v.member_id===q.member_id&&group.some(a=>a.staff_id===v.staff_id&&a.status==='completed'&&a.assignment_status==='accepted'));
+  add('booking',q.booking_id,q.member_id,created,q.status,feedback);
+ }
+ let cohort=rows.filter(q=>within(q.at)),summary=interactionKinds.map(kind=>{let v=cohort.filter(q=>q.kind===kind),sum=k=>v.reduce((a,q)=>a+q[k],0),completed=v.filter(q=>q.status==='completed').length,ended=v.filter(q=>['cancelled','declined'].includes(q.status)).length;return {kind,requests:v.length,completed,ended,pending:v.length-completed-ended,feedbackUnits:sum('feedbackUnits'),memberFeedback:sum('memberFeedback'),staffFeedback:sum('staffFeedback'),improvements:sum('improvements'),improvementsClosed:sum('improvementsClosed')}});
+ let result={windowDays:90,asOf:new Date(clock).toISOString(),summary,unknownDates:rows.filter(q=>!Number.isFinite(stampValue(q.at))).length};
+ if(member){result.total=rows.length;result.history=rows.sort((a,b)=>(stampValue(b.at)||0)-(stampValue(a.at)||0)||b.ref-a.ref).slice(0,20).map(({member_id,...q})=>q);return result}
+ // Closed case is independent review, not proven effectiveness. Only mature cases count.
+ const cases=[...n.services,...n.contextInteractions].filter(q=>q.branch_id===b&&q.improvement),mature=cases.filter(q=>q.improvement.status==='closed'&&within(q.improvement.updated_at)&&clock-stampValue(q.improvement.updated_at)>=30*86400000);
+ const followed=mature.filter(q=>rows.some(v=>v.member_id===q.member_id&&v.kind===kindOf(q)&&v.ref!==(q.source_id||q.id)&&v.status==='completed'&&stampValue(v.at)>stampValue(q.improvement.updated_at)&&stampValue(v.at)<=stampValue(q.improvement.updated_at)+30*86400000));
+ result.improvement={open:cases.filter(q=>q.improvement.status!=='closed').length,closed90:cases.filter(q=>q.improvement.status==='closed'&&within(q.improvement.updated_at)).length,returnedOrReopened:cases.filter(q=>q.improvement.history?.length).length,mature:mature.length,followed:followed.length};return result;
+}
+// Compare the same employee, venue and service category. Never expose individual feedback.
+function trainingOutcome(d,t,clock=Date.now()){
+ const anchor=t.history?.findLast(q=>q.status==='已完成')?.at,at=stampValue(anchor),days=30*86400000;
+ if(t.status!=='已完成'||!Number.isFinite(at)||at>clock)return null;
+ const scoped=[...d.next.services,...d.next.contextInteractions].filter(q=>q.branch_id===t.branch&&q.staff_id===t.staff),own=scoped.filter(q=>q.status==='completed');
+ const source=t.source&&['service','context'].includes(t.source.type)?scoped.find(q=>q.id===t.source.id):null;
+ const kinds=source?[kindOf(source)]:interactionKinds;
+ const mature=clock>=at+days,rows=kinds.map(kind=>{
+  let samples=own.filter(q=>kindOf(q)===kind).map(q=>({completed:stampValue(completionEvidence(d,q)),feedback:q.feedback?.member,member:q.member_id})).filter(q=>Number.isFinite(q.completed)&&q.completed<=clock);
+  const valid=(f,min,max)=>Array.isArray(f?.scores)&&f.scores.length===3&&f.scores.every(v=>Number.isInteger(v)&&v>=1&&v<=5)&&stampValue(f.at)>=min&&stampValue(f.at)<=max;
+  let pre=samples.filter(q=>q.completed>=at-days&&q.completed<at),post=samples.filter(q=>q.completed>at&&q.completed<=Math.min(at+days,clock)),p=pre.filter(q=>valid(q.feedback,q.completed,at-1)),a=post.filter(q=>valid(q.feedback,q.completed,Math.min(at+days,clock)));
+  // Require three distinct feedback records per interval and a fully observed post period.
+  let comparable=mature&&p.length>=3&&a.length>=3&&new Set(p.map(q=>q.member).filter(Boolean)).size>=3&&new Set(a.map(q=>q.member).filter(Boolean)).size>=3,avg=v=>Math.round(v.reduce((s,q)=>s+q.feedback.scores.reduce((x,y)=>x+y,0)/3,0)/v.length*100)/100;
+  return {kind,beforeCompleted:pre.length,afterCompleted:post.length,beforeSamples:p.length,afterSamples:a.length,comparable,before:comparable?avg(p):null,after:comparable?avg(a):null,delta:comparable?Math.round((avg(a)-avg(p))*100)/100:null};
+ });return {anchor,windowDays:30,mature,rows};
+}
 // Evidence-based engagement: count distinct source interactions, never tips as visits.
 function engagement(d,me,b){
  const manager=['admin','reviewer'].includes(me.role),n=d.next,r=d.branches[b],nowMs=Date.now(),since=nowMs-90*86400000,until=nowMs+7*86400000,records=new Map(),unknown=new Set(),valid=t=>Number.isFinite(Date.parse(t)),inWindow=t=>valid(t)&&Date.parse(t)>=since&&Date.parse(t)<=nowMs;
@@ -177,6 +223,7 @@ function engagement(d,me,b){
  const arr=[...records.values()],byMember=new Map();for(let q of arr)byMember.set(q.member_id,(byMember.get(q.member_id)||0)+1);
  const categories=['onsite','offsite','seasonal','booking','live'].map(kind=>({kind,count:arr.filter(q=>q.kind===kind).length}));
  const result={windowDays:90,asOf:new Date(nowMs).toISOString(),summary:{completed:arr.length,activeMembers:byMember.size,repeatMembers:[...byMember.values()].filter(n=>n>=2).length,unknownDates:unknown.size,categories}};
+ if(me.role!=='staff')result.lifecycle=lifecycle(d,me,b,nowMs);
  if(me.role==='member'){let key=b+':'+me.member_id;result.preferences=n.memberPreferences[key]||null;result.preferenceOptions={goals:interactionPolicy.goals,pace:interactionPolicy.pace};result.latest=arr.map(q=>q.at).sort().at(-1)||null;return result}
  // Only current-venue work is shown. Counts represent outstanding work, not work hours or productivity.
  const roster=r.staff.filter(s=>s.current_branch_id===b&&(manager||s.staff_id===me.staff_id));
@@ -320,5 +367,5 @@ function attachWorkflow(d,me,b,res){
  for(let e of n.events.filter(e=>e.branch_id===b&&(scope||e.actor_id===me.user_id)))res.logs.unshift({type:e.type,id:e.target_id,from_status:e.from,to_status:e.to,actor_id:e.actor_id,actor_role:'示範',changed_at:e.at,reason:e.reason});
  return res;
 }
-return {init,get,post,engagement,operationalTwin,transferBlockers,preferencePost,contextGet,contextPost,bookingContexts,liveCloseContexts,tiers,catalog,status,rules,planning,attachWorkflow,privileges,seasons,seasonInfo,restrictedRoles};
+return {init,get,post,engagement,lifecycle,trainingOutcome,operationalTwin,transferBlockers,preferencePost,contextGet,contextPost,bookingContexts,liveCloseContexts,tiers,catalog,status,rules,planning,attachWorkflow,privileges,seasons,seasonInfo,restrictedRoles};
 })();
