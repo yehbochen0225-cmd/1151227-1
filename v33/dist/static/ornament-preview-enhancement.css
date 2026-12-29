@@ -1,0 +1,6 @@
+/* Optional ornamental layers for preview cards only. */
+.venue-art .ornament-tier-grid .ornament-panel{isolation:isolate;overflow:hidden}
+.venue-art .ornament-tier-grid .ornament-panel::before{width:35px;height:35px;background:url('./ornament-corners.svg') left top/contain no-repeat;border:0;top:4px;left:4px}
+.venue-art .ornament-tier-grid .ornament-panel::after{width:35px;height:35px;background:url('./ornament-corners.svg') left top/contain no-repeat;border:0;right:4px;bottom:4px;transform:rotate(180deg)}
+.venue-art .ornament-tier-grid .ornament-panel h2{position:relative;z-index:1}
+.venue-art .ornament-tier-grid .ornament-panel p{position:relative;z-index:1}
