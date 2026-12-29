@@ -19,3 +19,5 @@ jobs:
         run: node v33/dist/ornament-tiers-check.mjs
       - name: Original SVG and preview integration
         run: node v33/dist/ornament-art-check.mjs
+      - name: Mobile ornament source contract
+        run: node v33/dist/ornament-mobile-check.mjs
