@@ -65,6 +65,19 @@ async function tipCasesPage(){
  if(party&&tips.length)h+=card('提出交易疑義',form('tipCaseForm',field('共同交易編號','<select id="caseTx">'+tips.map(t=>'<option value="'+t.tip_id+'" '+(t.tip_id===caseTipId?'selected':'')+'>'+esc(t.gateway_tx_id+' · '+(t.staff||'公司')+' · '+fmt(t.gross_tip))+'</option>').join('')+'</select>')+field('問題類型','<select id="caseCategory">'+d.types.map(t=>'<option>'+esc(t)+'</option>').join('')+'</select>')+field('示範情境說明','<textarea id="caseReason" required minlength="2" maxlength="150" placeholder="勿輸入實際個資"></textarea>'),'submitTipCase()','提交案件'));
  h+='<div class="cards">'+metric('可見案件',d.cases.length+' 件')+metric('待處置',d.cases.filter(q=>q.status==='open').length+' 件')+metric('待獨立覆核',d.cases.filter(q=>q.status==='review').length+' 件')+metric('已結案',d.cases.filter(q=>q.status==='closed').length+' 件')+'</div>';if(!party)h+=card('實際案件類型統計',table(['類型','案件數','未結案'],d.types.map(t=>[esc(t),d.cases.filter(q=>q.category===t).length,d.cases.filter(q=>q.category===t&&q.status!=='closed').length])));h+=card('案件追蹤 · 三方同步',table(['案件','交易編號','類型','提出端','說明','處置建議','覆核','狀態','操作'],d.cases.map(q=>['#'+q.id,esc(q.tx),esc(q.category),q.actorRole==='member'?'會員':'員工',esc(q.reason),esc(q.resolution||'—'),esc(q.reviewNote||'—'),esc({open:'待處理',review:'待獨立覆核',closed:'已結案'}[q.status]),me.role==='admin'&&q.status==='open'?btn('提出處置','handleTipCase('+q.id+',\'propose\')','primary'):me.role==='reviewer'&&q.status==='review'?btn('核准結案','handleTipCase('+q.id+',\'close\')','primary')+btn('退回','handleTipCase('+q.id+',\'return\')'):'—']))+'<p class="muted">處置案件不直接退款或付款；若需反向交易，另走原有退款覆核。</p>'+btn('查看交易', "go('history')"));return await rightsPanel()+h;
 }
+function submitPayrollCase(scope,period){let category=$('payCaseCategory').value,reason=prompt('請輸入2–150字示範說明，勿填真實個資');if(reason)mutate('/payroll-cases',{branch_id:scope,period,category,reason})}
+function payrollCaseAction(id,scope,act){let reason=prompt('請填寫處理／覆核／異議理由（示範）');if(reason)mutate('/payroll-cases/'+id+'/'+act,{branch_id:scope,reason})}
+function payrollCasesPanel(d){
+ let r=d.reconciliation;if(!r)return '';
+ const states={open:'待處理',review:'待獨立覆核',closed:'已覆核結案',withdrawn:'已撤回'};
+ let h='<p class="muted">可就已發布薪資提出疑義；申報、處理、覆核均留下紀錄。結案不代表已付款、補發或扣薪。會員不能查看此區。</p>';
+ if(me.role==='staff'&&r.run&&r.rows.some(q=>q.baseline)&&!(d.cases||[]).some(q=>['open','review'].includes(q.status)))h+=field('疑義分類','<select id="payCaseCategory">'+['底薪及津貼','三節獎金','斗內分帳','退款或跨期','其他薪資疑義'].map(q=>'<option>'+q+'</option>').join('')+'</select>')+btn('申報本月薪資疑義',`submitPayrollCase(${r.scope},'${r.period}')`,'primary');
+ const f=x=>x==null?'—':fmt(x);
+ for(let q of d.cases||[]){let action=(label,a)=>btn(label,`payrollCaseAction(${q.id},${r.scope},'${a}')`),ops=me.role==='admin'&&q.status==='open'?action('提出處理','propose'):me.role==='reviewer'&&q.status==='review'?action('覆核結案','close')+action('退回','return'):me.role==='staff'&&q.status==='closed'?action('重新提出異議','reopen'):me.role==='staff'&&['open','review'].includes(q.status)?action('撤回','withdraw'):'';
+ h+='<details class="pay-details"><summary>#'+q.id+' · 員工 #'+q.staff+' · '+esc(q.category)+' · '+esc(states[q.status])+'</summary><p>'+esc(q.reason)+'</p>'+table(['提出時批次','發布應結算','即時應結算','差額'],[[q.evidence.run,f(q.evidence.baseline?.due),f(q.evidence.current?.due),f(q.evidence.delta?.due)]])+ (q.proposedEvidence?table(['處理時批次','發布應結算','即時應結算','差額'],[[q.proposedEvidence.run,f(q.proposedEvidence.baseline?.due),f(q.proposedEvidence.current?.due),f(q.proposedEvidence.delta?.due)] ]):'')+table(['時間','角色','動作','說明'],q.history.map(v=>[esc(local(v.at)),esc(v.role),esc(v.act),esc(v.reason)]))+ops+'</details>';
+ }
+ return card('薪資疑義 · 申報及獨立覆核',h);
+}
 function payrollReconcilePanel(d){
  const r=d.reconciliation;if(!r)return '';
  const label={unpublished:'尚未發布',missing_current:'本期名冊缺少',missing_snapshot:'原快照缺少',legacy:'舊資料不足',difference:'待人工勾稽',matched:'一致'};
@@ -74,7 +87,7 @@ function payrollReconcilePanel(d){
  h+='<div class="cards">'+metric('一致',r.counts.matched)+metric('待勾稽',r.counts.difference+r.counts.missing_current+r.counts.missing_snapshot+r.counts.legacy)+metric('尚未發布',r.counts.unpublished)+'</div>';
  let rows=r.rows.filter(q=>q.status!=='matched'||me.role==='staff');
  if(rows.length)h+=table(['員工／狀態','發布應結算','即時應結算','應結算差額','固定差額','三節差額','代收差額','直接款差額','跨期調整差額'],rows.map(q=>[esc(q.name)+' #'+q.staff_id+' · '+esc(label[q.status]),val(q.baseline,'due'),val(q.current,'due'),val(q.delta,'due'),val(q.delta,'fixed'),val(q.delta,'bonus'),val(q.delta,'custody'),val(q.delta,'direct'),val(q.delta,'adjustment')]));
- return card('發布薪資 vs 即時勾稽',h);
+ return card('發布薪資 vs 即時勾稽',h)+payrollCasesPanel(d);
 }
 async function payrollPage(){
  let d=await get('/payroll'+(payViewPeriod?'?period='+encodeURIComponent(payViewPeriod):'')),c=d.calendar,manager=['admin','reviewer'].includes(me.role),member=me.role==='member';
