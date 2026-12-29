@@ -78,21 +78,29 @@ function clearEngagementPreference(){if(confirm('撤回本館保存的偏好？�
 const engagementNames={onsite:'館內服務',offsite:'館外公開陪同',seasonal:'限定活動',booking:'場館預約',live:'自願直播互動'};
 const engagementRoutes={onsite:'services',offsite:'outing',seasonal:'seasonal',booking:'booking',live:'live'};
 function lifecyclePanel(d,member){
- let h='<p class="muted">依申請建立時間近90日的同批互動追蹤截至現在的狀態；無日期 '+d.unknownDates+' 筆另列。一次多人預約只計一筆，回饋卻按實際個別互動紀錄計算。沒有瀏覽或接觸追蹤，也不含獨立支持。</p>'+table(['情境','申請','完成','取消／婉拒','未結','會員／員工回饋筆數（可回饋紀錄）','改善覆核結案／全部'],d.summary.map(q=>[esc(engagementNames[q.kind]),q.requests,q.completed,q.ended,q.pending,q.memberFeedback+' / '+q.staffFeedback+'（'+q.feedbackUnits+'）',q.improvementsClosed+' / '+q.improvements]));
+ let h='<p class="muted">依申請建立時間近90日的同批互動追蹤截至現在的狀態；無日期 '+d.unknownDates+' 筆另列。一次多人預約只計一筆，回饋卻按實際個別互動紀錄計算。沒有瀏覽或接觸追蹤，也不含獨立支持。</p>'+table(['情境','申請','完成','完成率（截至現在）','取消／婉拒','未結','會員／員工回饋筆數（可回饋紀錄）','改善覆核結案／全部'],d.summary.map(q=>[esc(engagementNames[q.kind]),q.requests,q.completed,fraction(q.completed,q.requests),q.ended,q.pending,q.memberFeedback+' / '+q.staffFeedback+'（'+q.feedbackUnits+'）',q.improvementsClosed+' / '+q.improvements]));
  if(member){let route=q=>menus[me.role].some(v=>v[0]===engagementRoutes[q.kind])?btn('原工作台',"go('"+engagementRoutes[q.kind]+"')"):'—';h+='<details class="pay-details"><summary>我的最近互動（'+d.history.length+' / '+d.total+' 筆）</summary>'+table(['建立時間','來源及編號','目前狀態','本人已回饋／可回饋','改善結案／全部','查詢'],d.history.map(q=>[q.at?esc(local(q.at)):'日期未確認',esc(engagementNames[q.kind])+' #'+q.ref,pill(q.status),q.memberFeedback+' / '+q.feedbackUnits,q.improvementsClosed+' / '+q.improvements,route(q)]))+'</details>'}
  else {let q=d.improvement;h+='<div class="cards">'+metric('目前未結改善',q.open+' 件')+metric('近90日覆核結案',q.closed90+' 件')+metric('曾退回／重開紀錄',q.returnedOrReopened+' 件','全歷程；目前案件數')+metric('結案後30日再申請、目前完成',fraction(q.followed,q.mature),'成熟結案案件，非因果或會員留存率')+'</div><p class="muted">僅統計本館同一會員、同類情境、不同來源的後續申請，現在已完成。只有已滿30日的近90日結案納入分母；不推定改善造成再互動。各改善仍由原工作台進行人工處理與獨立覆核。</p>'}
  return '<details class="pay-details" open><summary>'+ (member?'我的會員互動生命週期':'會員互動生命週期 · 申請批次')+'</summary>'+h+'</details>';
+}
+function repeatCohortPanel(d,member){
+ const c=d.repeatCohort;if(!c)return '';
+ return '<details class="pay-details" open><summary>30 日再次完成 · 成熟觀察群組</summary><p class="muted">在近90日內，以每位會員首次已完成互動為起點；完整觀察30日才進分母，後續不同來源紀錄且完成時間較晚、在30日內，才列為再次完成。不是實際到館、觀看或消費次數。</p>'+table(['範圍','已滿觀察期','30日內再次完成','尚未滿30日'],[['全部情境',c.overall.eligible,fraction(c.overall.repeat,c.overall.eligible),c.overall.immature],...c.categories.map(q=>[engagementNames[q.kind],q.eligible,fraction(q.repeat,q.eligible),q.immature])])+'</details>';
+}
+function roleQualityPanel(d,roleCode=null){
+ if(!d.roleQuality)return '';let rows=roleCode?d.roleQuality.filter(q=>q.code===roleCode):d.roleQuality;
+ return '<details class="pay-details"><summary>近90日職務品質 · 有效樣本</summary><p class="muted">按個別員工互動計算，指定員工預約每人一筆；完成日期、回饋時間與1–5分有效量表均須可驗證。以現行職務分類；至少3位不同會員才顯示平均分。未評價、婉拒及斗內金額不作負面考核。</p>'+table(['職務','完成互動','會員回饋率','員工回饋率','雙方回饋率','會員平均／5','員工平均／5'],rows.map(q=>[esc(VenueEnterprise.roles.find(r=>r.code===q.code)?.name||q.code),q.completed,fraction(q.memberSamples,q.completed),fraction(q.staffSamples,q.completed),fraction(q.dual,q.completed),q.memberAverage??'樣本不足',q.staffAverage??'樣本不足']))+'</details>';
 }
 function engagementOverview(d){let q=d.summary,member=me.role==='member';
  let h='<div class="cards">'+metric('近 90 日完成互動',q.completed+' 次',member?'本人 · 本館':'已驗證時間 · 本館')+(member?metric('最近完成',d.latest?local(d.latest):'—'):metric('有完成互動會員',q.activeMembers+' 人')+metric('重複互動會員比例',fraction(q.repeatMembers,q.activeMembers),'至少完成兩次，不等於實際回訪'))+metric('日期待確認',q.unknownDates+' 筆','未納入 90 日統計')+'</div>'+table(['互動來源','完成次數'],q.categories.map(v=>[engagementNames[v.kind],v.count]))+'<p class="muted">多人預約每一原始預約只計一次，直播僅已同意且正常完成的模擬互動，並非實際到館或觀看次數；無完成日期的舊紀錄不推估。</p>';
  if(member){let pref=d.preferences,opts=d.preferenceOptions;h+='<details class="pay-details" '+(pref?'':'')+'><summary>自願保存我的服務偏好'+(pref?' · 已設定':' · 未設定')+'</summary>'+form('crmPreference',field('服務目的','<select id="crmGoal">'+opts.goals.map(x=>'<option '+(pref?.goal===x?'selected':'')+'>'+esc(x)+'</option>').join('')+'</select>')+field('服務節奏','<select id="crmPace">'+opts.pace.map(x=>'<option '+(pref?.pace===x?'selected':'')+'>'+esc(x)+'</option>').join('')+'</select>')+'<label><input type="checkbox" required id="crmAck"> 同意在本館保留偏好，日後申請時帶入，可修改或撤回。</label><p class="muted">只有本人能查閱保存偏好；員工僅收到本次提交的需求。不得輸入私密或敏感個資。</p>','saveEngagementPreference()','保存偏好')+(pref?btn('撤回保存偏好','clearEngagementPreference()'):'')+'</details>'}
  else h+='<p class="muted">本館自願保存偏好 '+d.preferenceCounts.optedIn+' 位；管理端僅見數量，不見個人設定。</p>';
- return card(member?'我的服務歷程與偏好':'會員互動分析 · 滾動 90 日',h+lifecyclePanel(d.lifecycle,member));
+ return card(member?'我的服務歷程與偏好':'會員互動分析 · 滾動 90 日',h+repeatCohortPanel(d,member)+lifecyclePanel(d.lifecycle,member));
 }
 function workloadPanel(d,roleCode=null){let l=roleCode?d.roles?.find(q=>q.code===roleCode)||d.load:d.load;let manager=['admin','reviewer'].includes(me.role);let k=['servicePending','serviceOngoing','bookingPending','booking7','bookingActive','bookingOverdue','livePending','liveAccepted'],labels=['服務待回覆','服務已承接未結','預約待回覆','未來7日已確認','預約進行中','逾預定開始待處理','直播待回覆','直播已同意'];
  let h='<p class="muted">顯示目前場館名冊的工作量；不同情境不能相加為工時或績效，未來七日以預定開始時間計算。拒絕及取消不計入未完成負載。</p>'+table(['工作量指標','件數'],k.map((key,i)=>[labels[i],l[key]??0]));
  if(manager&&!roleCode){h+='<p>未指定員工的未結預約 '+l.unassignedBookings+' 筆；原館仍有未結任務但已不在本館名冊的員工 '+l.outsideRoster+' 人，需人工協調。</p><details class="pay-details"><summary>依職務查看本館負載</summary>'+table(['職務','人數',...labels],d.roles.map(q=>[esc(VenueEnterprise.roles.find(r=>r.code===q.code)?.name||q.code),q.headcount,...k.map(key=>q[key])]))+'</details>'}
- return card(manager?'目前館別人力負載':'我的工作負載',h);
+ return card(manager?'目前館別人力負載':'我的工作負載',h+roleQualityPanel(d,roleCode));
 }
 async function interactionQualityOverview(){
  const [service,booking,live]=await Promise.all([get('/services'),get('/context-interactions?kind=booking'),get('/context-interactions?kind=live')]);
