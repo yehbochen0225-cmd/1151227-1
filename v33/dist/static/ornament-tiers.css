@@ -1,0 +1,10 @@
+/* Additional opt-in VenueOS membership ornament styles. */
+.venue-art .tier-bronze{--ornament-gold:#bc9070;--ornament-line:rgba(188,144,112,.55)}
+.venue-art .tier-silver{--ornament-gold:#bac3cb;--ornament-line:rgba(186,195,203,.55)}
+.venue-art .tier-gold{--ornament-gold:#d9b86f;--ornament-line:rgba(217,184,111,.55)}
+.venue-art .tier-diamond{--ornament-gold:#a5d8e7;--ornament-line:rgba(165,216,231,.55)}
+.venue-art .tier-vip{--ornament-gold:#e2c88d;--ornament-line:rgba(226,200,141,.55)}
+.venue-art .tier-vvip{--ornament-gold:#efdbad;--ornament-line:rgba(239,219,173,.65)}
+.venue-art .ornament-tier-label{font-size:.8rem;letter-spacing:.08em;font-weight:650;color:var(--ornament-gold)}
+.venue-art .ornament-tier-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:16px}
+.venue-art .ornament-tier-grid .ornament-panel{min-height:120px}
