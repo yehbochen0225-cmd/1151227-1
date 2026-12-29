@@ -1,0 +1,10 @@
+/* VenueOS ornament lab: opt-in via .venue-art; no existing layout overridden. */
+.venue-art{--ornament-gold:#b99a62;--ornament-line:rgba(185,154,98,.42);--ornament-bg:#171b1d;color:inherit}
+.venue-art .ornament-panel{position:relative;border:1px solid var(--ornament-line);border-radius:12px;background:linear-gradient(140deg,rgba(185,154,98,.07),transparent 45%),var(--ornament-bg);padding:clamp(16px,2vw,28px)}
+.venue-art .ornament-panel::before,.venue-art .ornament-panel::after{content:"";position:absolute;width:22px;height:22px;pointer-events:none;border-color:var(--ornament-gold);border-style:solid}
+.venue-art .ornament-panel::before{top:7px;left:7px;border-width:1px 0 0 1px;border-radius:6px 0 0 0}
+.venue-art .ornament-panel::after{right:7px;bottom:7px;border-width:0 1px 1px 0;border-radius:0 0 6px 0}
+.venue-art .ornament-divider{height:1px;border:0;background:linear-gradient(90deg,transparent,var(--ornament-line),transparent);margin:20px 0}
+.venue-art .ornament-medallion{display:inline-grid;place-items:center;min-width:44px;min-height:44px;border:1px double var(--ornament-gold);border-radius:50%;color:var(--ornament-gold)}
+@media(prefers-reduced-motion:reduce){.venue-art *{animation:none!important;transition:none!important}}
+@media(forced-colors:active){.venue-art .ornament-panel{border:1px solid CanvasText}.venue-art .ornament-medallion{color:CanvasText;border-color:CanvasText}}
