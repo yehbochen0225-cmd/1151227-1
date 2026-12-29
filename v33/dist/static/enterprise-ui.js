@@ -10,6 +10,17 @@ function eInterview(id){let s=prompt('輸入面試評分 0–100','80');if(s!==n
 function eReview(){let staff=+$('eStaff').value,scores=E.criteria.map((_,i)=>Number($('eS'+i).value));mutate('/enterprise/review',{staff,scores})}
 function eScore(){let nums=E.criteria.map((_,i)=>Number($('eS'+i).value));$('eScore').textContent=E.score(nums).toFixed(1)}
 function eSalary(){let x=Number($('eBase').value),y=Number($('eYears').value),r=Number($('eRate').value);$('eNext').textContent=Number.isFinite(x+y+r)&&x>=0&&y>=0&&y<=40&&r>=0&&r<=8?money(E.salary(x,y,r)):'請核對參數'}
+function eCompensation(){const staff=+$('compStaff').value,kind=$('compKind').value,career=+$('compCareer').value,reason=prompt('示範調薪理由（勿填個資）');if(reason)mutate('/enterprise/compensation',{staff,kind,career,reason})}
+function compensationPanel(d,admin,reviewer){
+ let c=d.compensation;if(!c)return '';
+ let h='<p>年資加薪每年最多一次，示範固定 3%；升遷須使用已獨立覆核的本人職涯候選，每次一級（NT$1,500）。兩者均需獨立覆核，次月才納入薪酬，不回溯舊月、不自動扣薪。</p>';
+ if(admin){let opts=c.rows.map(r=>'<option value="'+r.id+'">'+esc(r.name+' · '+r.code+' · G'+r.grade)+'</option>').join(''),candidates=c.rows.flatMap(r=>r.career.map(q=>'<option value="'+q.id+'">'+esc(r.name+' · '+q.track+' #'+q.id)+'</option>')).join('');
+ h+=field('薪資歸屬館員工','<select id="compStaff">'+opts+'</select>')+field('調整類型','<select id="compKind"><option value="tenure">年資年度增薪</option><option value="promotion">職涯候選升一級</option></select>')+field('升遷關聯候選（年資可留空）','<select id="compCareer"><option value="">不指定</option>'+candidates+'</select>')+btn('提出次月調薪覆核','eCompensation()','primary');
+ }
+ h+=table(['員工','生效月試算職級','次月底薪','累計年資加給','可用升遷候選'],c.rows.map(r=>[esc(r.name)+' #'+r.id,'G'+r.grade,money(r.base),money(r.tenureIncrease),r.career.length]))+'<p class="muted">次月 '+esc(c.effective)+'；以上僅含已核准調整。歷史年資為示範資料，非實際到職證明。</p>';
+ h+=table(['員工','類型','生效月份','增加月薪','狀態','理由／覆核','操作'],c.changes.map(q=>['#'+q.staff,q.kind==='tenure'?'年資':esc(q.track||'升遷'),esc(q.effective),money(q.increase),esc({pending:'待覆核',approved:'已核准',rejected:'已退回'}[q.status]),esc(q.reason)+(q.review?' / '+esc(q.review):''),reviewer&&q.status==='pending'?btn('核准',"erReason('compensation/"+q.id+"/approve','核對調整及有效月份')")+btn('退回',"erReason('compensation/"+q.id+"/reject','需補充資料')"):'—']));
+ return card('年資與雙軌升遷 · 薪資生效紀錄',h+eroute('payroll','查看薪資結算'));
+}
 function eCareer(){let track=$('eTrack').value,reason=prompt('發展目標（示範）','提升職能及跨部門協作');if(reason)mutate('/enterprise/career',{track,reason})}
 function eTask(code){erReason('task','已完成工作清單與交接')} // specific code passed below
 function eTaskSubmit(code){let reason=prompt('工作交接／完成確認（示範）','已完成工作清單及安全交接');if(reason)mutate('/enterprise/task',{code,reason})}
@@ -56,6 +67,7 @@ async function enterprisePage(){
    let own=d.staff[0],opts=d.staff.map(s=>'<option value="'+s.id+'">'+esc(s.name+' · '+s.code)+'</option>').join(''),rOpts=d.roles.map(r=>'<option value="'+r.code+'">'+esc(r.name)+'</option>').join('');
    let html=badge+(manager?card('職務管理與日報',field('選擇職務工作台','<select id="manageRole" onchange="go(&quot;job&quot;+this.value)"><option value="">選擇 26 類職務</option>'+rOpts+'</select>')):'')+'<div class="cards">'+metric('職務體系','26 類')+metric('職級制度','G1 – G8')+metric('職涯路徑','專業／管理')+metric('評鑑權重','100%')+'</div>';
    html+=card('年資加薪與職級試算','<div class="form-grid">'+field('基本月薪（NT$）','<input id="eBase" type="number" min="0" value="'+(own?.base||36000)+'" oninput="eSalary()">')+field('年資','<input id="eYears" type="number" min="0" max="40" value="'+(own?.years||3)+'" oninput="eSalary()">')+field('年度調薪率（%）','<input id="eRate" type="number" min="0" max="8" value="3" oninput="eSalary()">')+'</div><div class="ent-num" id="eNext">'+money(E.salary(own?.base||36000,own?.years||3,3))+'</div><p>提案試算，不等於已核准薪資。薪資、斗內、津貼分開記帳。</p>'+table(['職級','示範底薪起點','專業／管理路徑'],E.grades.map((g,i)=>['G'+(i+1),money(g),esc(['培訓／培訓','正式／正式','資深／資深','專家／組長','導師／值班主管','高級專家／部門經理','首席專家／館長','資深首席／總部主管'][i])]))+eroute('payroll','查看原薪酬管理'));
+   html+=compensationPanel(d,admin,reviewer);
    if(admin)html+=card('招募人才 · 建立虛構職缺',field('招聘職務','<select id="eJob">'+rOpts+'</select>')+btn('新增示範候選人',"mutate('/enterprise/candidate',{code:$('eJob').value})",'primary'));
    if(manager)html+=card('人才招募流程',table(['候選人','職位','面試分數','狀態','操作'],d.candidates.map(t=>[esc(t.name),esc(d.roles.find(r=>r.code===t.code).name),t.score??'—',esc(t.status),admin&&t.status==='待面試'?btn('填寫面試分數','eInterview('+t.id+')'):reviewer&&t.status==='待覆核'?btn('建議任用',"erReason('candidate/"+t.id+"/approve','覆核面試及職能')")+btn('不予推薦',"erReason('candidate/"+t.id+"/reject','需補充職能證據')"):'—'])));
    if(admin)html+=card('六維績效評鑑',field('員工','<select id="eStaff">'+opts+'</select>')+'<div class="form-grid">'+E.criteria.map((n,i)=>field(n+' '+E.weights[i]+'%','<input id="eS'+i+'" type="number" min="0" max="100" value="85" oninput="eScore()">')).join('')+'</div><p>加權總分 <strong id="eScore">85.0</strong></p>'+btn('送獨立覆核','eReview()','primary')+'<p>不可自動淘汰、扣薪或解僱；改善須人工覆核及提供輔導。</p>');
